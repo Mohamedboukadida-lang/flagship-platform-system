@@ -3,37 +3,16 @@
 Everything here connects as lotse_app or lotse_platform, the roles the API uses.
 """
 
-from collections.abc import AsyncIterator
-
 import asyncpg
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lotse.core import db
 from lotse.settings import Settings
 
-from ..conftest import APP_PASSWORD, PLATFORM_PASSWORD, TEST_DB, World, dsn
-
-
-@pytest.fixture
-async def engine(settings: Settings, database: str) -> AsyncIterator[AsyncEngine]:
-    engine = db.create_engine(settings.database_url)
-    yield engine
-    await engine.dispose()
-
-
-@pytest.fixture
-def sessions(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return db.create_session_factory(engine)
-
-
-@pytest.fixture
-async def app_conn(database: str) -> AsyncIterator[asyncpg.Connection]:
-    conn = await asyncpg.connect(dsn("lotse_app", APP_PASSWORD, TEST_DB))
-    yield conn
-    await conn.close()
+from ..conftest import PLATFORM_PASSWORD, TEST_DB, World, dsn
 
 
 async def test_tenant_session_sees_only_its_own_rows(
@@ -133,6 +112,9 @@ async def test_commit_inside_a_tenant_session_ends_the_context(
         "ALTER TABLE memberships NO FORCE ROW LEVEL SECURITY",
         "DROP POLICY tenant_isolation ON memberships",
         "CREATE POLICY open ON memberships USING (true)",
+        "ALTER TABLE chunks DISABLE ROW LEVEL SECURITY",
+        "DROP POLICY tenant_isolation ON documents",
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm",
         "SELECT * FROM pg_authid",
         "SELECT * FROM tenants",
         "SELECT * FROM users",
@@ -185,7 +167,14 @@ async def assert_tenant_tables_protected(admin: asyncpg.Connection) -> None:
         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
         """
     )
-    assert {t["relname"] for t in tables} >= {"memberships"}
+    assert {t["relname"] for t in tables} >= {
+        "memberships",
+        "collections",
+        "collection_grants",
+        "documents",
+        "document_versions",
+        "chunks",
+    }
     for table in tables:
         name = table["relname"]
         assert table["relrowsecurity"], f"{name}: row-level security is not enabled"

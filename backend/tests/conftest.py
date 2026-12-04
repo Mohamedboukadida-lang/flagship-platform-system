@@ -132,10 +132,11 @@ def database() -> Iterator[str]:
 
 @pytest.fixture
 async def admin(database: str) -> AsyncIterator[asyncpg.Connection]:
-    """Superuser connection for arranging data. Tables are emptied after each test."""
+    """Superuser connection for arranging data. Tables are emptied after each test: every
+    tenant table references `tenants`, so the cascade reaches new tables without a change."""
     conn = await asyncpg.connect(dsn("postgres", ADMIN_PASSWORD, database))
     yield conn
-    await conn.execute("TRUNCATE memberships, users, tenants")
+    await conn.execute("TRUNCATE tenants, users CASCADE")
     await conn.close()
 
 
