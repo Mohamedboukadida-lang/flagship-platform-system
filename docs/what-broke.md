@@ -2,6 +2,10 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-04 · M1 slice 2
+
+**A check on two columns gets a generic name.** `CHECK (starts_with(s3_key, 'tenants/' || tenant_id::text || '/'))` was named `document_versions_check`, not after the key column, so a test matching the name failed. Fix: name the constraint (`s3_key_in_tenant_prefix`).
+
 ## 2026-11-25 · M1 slice 1
 
 **No MinIO image to pull.** `minio/minio` tags are gone from Docker Hub, and `quay.io` is not reachable from the build sandbox. SeaweedFS and S3Mock tags could not be pulled either. Fix: RustFS, pinned by digest, after it passed the presigned upload, checksum, range and expiry checks the platform needs.

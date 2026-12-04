@@ -37,7 +37,7 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 | # | Slice | Acceptance check |
 | --- | --- | --- |
 | ~~1~~ | ~~Object store~~ | Done 2026-11-25 (RustFS locally; see `docs/progress.md`) |
-| 2 | Schema: `collections`, `collection_grants`, `documents`, `document_versions`, `chunks` (with `vector(768)` and the generated `tsv`), each with forced RLS | The isolation suite picks the new tables up and passes; two-tenant read and write tests per table |
+| ~~2~~ | ~~Schema: collections, grants, documents, versions, chunks~~ | Done 2026-12-04 (see `docs/progress.md`) |
 | 3 | Job queue: `jobs` table, `core/jobs.py` with `enqueue` inside the caller's transaction, claim with `SKIP LOCKED`, lease, backoff, `dead` after the last attempt | Unit tests for backoff; integration: two workers never claim the same job; an expired lease is claimed again; a rolled-back request leaves no job |
 | 4 | Worker process `lotse.worker`: semaphore, per-kind timeout, graceful stop on SIGTERM, tenant session from the job row | Integration: SIGTERM lets the running job finish; a handler error requeues with backoff; the worker sees only the job's tenant |
 | 5 | Collections and upload API: `POST/GET /v1/collections`, `POST /v1/collections/{id}/documents` returns a presigned PUT, `POST /v1/documents/{id}/complete` checks size and SHA-256 and enqueues `ingest_document` | Integration: happy path; changed file gets 409; same hash is a no-op; another tenant's id is 404; `documents:write` required |
@@ -45,14 +45,13 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 | 7 | Embeddings: a minimal `llm/client.py` with `embed()` against an OpenAI-compatible endpoint (Ollama locally), plus a fake for tests; import-linter contract that only `llm/` calls model endpoints | Unit tests with the fake; one integration test against Ollama marked optional |
 | 8 | Ingest handler: download, parse, chunk, skip known `content_hash`, embed in batches, one transaction to swap versions and set `ready` | Integration: a document becomes `ready` with chunks; killing the worker mid-ingest and restarting finishes without duplicates (the exit gate) |
 | 9 | Search check: a plain hybrid query (vector and full text) over `chunks` to prove "searchable"; the real retrieval module is M2 | A question about a fixture PDF returns its chunk first; a 50-page PDF is searchable within 60 s locally |
-| 10 | Deploy pieces: worker Deployment in the chart, S3 bucket and pod access in Terraform, ADR 0005 (job table instead of a broker) | `helm lint`, `terraform validate` and `test`; ADR written |
-
-Decision needed before slice 2:
-
-- **Embedding model and dimension.** The schema fixes the vector size, and changing it later means re-embedding everything. Recommendation: `nomic-embed-text` in Ollama (768 dimensions, the spec's default, runs on CPU), unless the hosted EU endpoint you plan to use offers a different model.
+| 10 | Deploy pieces: worker Deployment in the chart, S3 bucket and pod access in Terraform, ADR 0006 (job table instead of a broker) | `helm lint`, `terraform validate` and `test`; ADR written |
 
 Notes for later slices:
 
+- Slice 5: restricted collections are not enforced by row-level security; `collection_grants` must be checked in the service and in the retrieval query. Every endpoint that reads a collection needs a test with a non-granted member.
+- Slice 7: the embedding model is `nomic-embed-text`, 768 dimensions (ADR 0005). The model name in settings and the column size must change together.
+- Slice 9: the local pgvector is 0.8.7, which has iterative index scans (`hnsw.iterative_scan`). The spec warns that an HNSW scan with a tenant filter can return too few rows for a small tenant; test that with two tenants of very different sizes.
 - Slice 5: `complete` can use `ObjectStore.head` to compare the stored size and SHA-256 with the registered ones; no download in the API.
 - Slice 10: create the files bucket with the name Terraform already computes (`<name>-files-<account>`), give the API and worker pods access to it, and add the object store to `/readyz`.
 

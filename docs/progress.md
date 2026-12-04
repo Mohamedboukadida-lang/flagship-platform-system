@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slice 1 of 10 done | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 and 2 of 10 done | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,13 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-04 · M1 slice 2 (document schema)
+
+- Decided by the owner: `nomic-embed-text`, 768 dimensions (ADR 0005).
+- Migration `0002`: `collections`, `collection_grants`, `documents`, `document_versions` and `chunks` (`vector(768)`, generated `tsv` with the `simple` configuration, HNSW and GIN indexes). Each has forced row-level security with the `tenant_isolation` policy, is owned by `lotse_owner` and is granted to `lotse_app` only.
+- Beyond the spec: every child row references its parent together with `tenant_id`. Foreign key checks bypass row-level security, so a plain reference would accept another tenant's id. A chunk's collection must be its document's collection, a grant needs a membership in the same tenant (and goes when the membership goes), and a version's object key must sit under its tenant's prefix.
+- Verified: 32 new isolation tests as `lotse_app` (per table: reads see only the own tenant, updates and deletes cannot reach the other tenant, inserts and moves into it are refused; cross-tenant references, wrong collection, object key outside the tenant prefix, wrong vector size, full-text column, cascades). The gate now names the five tables. Weakening the documents key to a plain `REFERENCES collections(id)` made the cross-tenant test fail. Upgrade, downgrade and upgrade again on a scratch database. `make check`: 65 unit tests, 4 contracts; 81 integration and isolation tests pass.
 
 ### 2026-11-25 · dependencies and M1 slice 1 (object store)
 
