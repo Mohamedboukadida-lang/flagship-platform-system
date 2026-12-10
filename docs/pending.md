@@ -26,7 +26,7 @@ Expect step 2 to need fixes. These parts have never run: the node's first-boot s
 | GitHub Actions pinned by tag, not by commit SHA | The SHAs could not be looked up from the build sandbox; Dependabot now keeps the tags current | When Dependabot's first actions update lands |
 | k3s channel and cert-manager chart not pinned to exact versions | Unknown until the first apply | After the first apply |
 | No HTTP to HTTPS redirect, no network policies | Hardening | M8 |
-| No worker process | No jobs yet | M1 |
+| Worker not deployed, no worker traces | Runs locally; the chart has no worker Deployment yet, and spans need a tracer provider outside FastAPI | M1 slice 10; tracing with M4 at the latest |
 
 ## M1: documents and ingestion (30 Nov to 13 Dec)
 
@@ -39,7 +39,7 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 | ~~1~~ | ~~Object store~~ | Done 2026-11-25 (RustFS locally; see `docs/progress.md`) |
 | ~~2~~ | ~~Schema: collections, grants, documents, versions, chunks~~ | Done 2026-12-04 (see `docs/progress.md`) |
 | ~~3~~ | ~~Job queue~~ | Done 2026-12-10 (see `docs/progress.md`) |
-| 4 | Worker process `lotse.worker`: semaphore, per-kind timeout, graceful stop on SIGTERM, tenant session from the job row | Integration: SIGTERM lets the running job finish; a handler error requeues with backoff; the worker sees only the job's tenant |
+| ~~4~~ | ~~Worker process~~ | Done 2026-12-10 (see `docs/progress.md`) |
 | 5 | Collections and upload API: `POST/GET /v1/collections`, `POST /v1/collections/{id}/documents` returns a presigned PUT, `POST /v1/documents/{id}/complete` checks size and SHA-256 and enqueues `ingest_document` | Integration: happy path; changed file gets 409; same hash is a no-op; another tenant's id is 404; `documents:write` required |
 | 6 | Parse and chunk: PDF, Markdown, plain text into sections; `chunk.py` per the spec (token target 400, overlap 60, never across headings) | Unit tests with small fixtures, including an oversized paragraph and a heading-only section; type sniffing rejects a renamed file |
 | 7 | Embeddings: a minimal `llm/client.py` with `embed()` against an OpenAI-compatible endpoint (Ollama locally), plus a fake for tests; import-linter contract that only `llm/` calls model endpoints | Unit tests with the fake; one integration test against Ollama marked optional |
@@ -49,11 +49,12 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 
 Notes for later slices:
 
-- Slice 4: `JobQueue` is ready (`core/jobs.py`). The worker should call `heartbeat` about every third of the lease and stop a job when it returns False; throw away the result when `complete` returns False; raise `NonRetryable` for bad input (status `failed`, no alert). `dead` jobs need the alert from spec section 13 (M4). Done jobs are never deleted yet; add a cleanup when the table grows.
+- Jobs: a new kind is registered in `HANDLERS` in `lotse/worker.py` with its timeout. Handlers raise `NonRetryable` for bad input (status `failed`, no alert). `dead` jobs need the alert from spec section 13 (M4). Done jobs are never deleted yet; add a cleanup when the table grows.
 - Slice 5: restricted collections are not enforced by row-level security; `collection_grants` must be checked in the service and in the retrieval query. Every endpoint that reads a collection needs a test with a non-granted member.
 - Slice 7: the embedding model is `nomic-embed-text`, 768 dimensions (ADR 0005). The model name in settings and the column size must change together.
 - Slice 9: the local pgvector is 0.8.7, which has iterative index scans (`hnsw.iterative_scan`). The spec warns that an HNSW scan with a tenant filter can return too few rows for a small tenant; test that with two tenants of very different sizes.
 - Slice 5: `complete` can use `ObjectStore.head` to compare the stored size and SHA-256 with the registered ones; no download in the API.
+- Slice 10: the worker Deployment uses the API image with `python -m lotse.worker --log-config backend/logging.json`. Its `terminationGracePeriodSeconds` must exceed the longest handler timeout, or a rollout cuts jobs off (they then rerun after the 5-minute lease). It serves no HTTP, so no HTTP probes.
 - Slice 10: create the files bucket with the name Terraform already computes (`<name>-files-<account>`), give the API and worker pods access to it, and add the object store to `/readyz`.
 
 Cut order if time runs short: MCP server, router, semantic cache, memory, forensics diff.

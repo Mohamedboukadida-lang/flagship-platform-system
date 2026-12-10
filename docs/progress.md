@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 3 of 10 done | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 4 of 10 done | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,13 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-10 · M1 slice 4 (worker process)
+
+- `lotse/worker.py` and `make worker`: claims jobs up to `LOTSE_WORKER_CONCURRENCY` (default 4), runs each with its kind's timeout, extends the lease every third of it, and cancels the attempt when another worker took the job over (nothing is recorded then). SIGTERM or SIGINT stops claiming; running jobs finish first. A failed claim (database restarting) is logged and retried after the poll interval.
+- `core/jobs.py`: the handler contract for feature modules, `JobContext` (the job, and transactions bound to its tenant) and `HandlerSpec` (handler and timeout). `tenant_session_for` now takes `user_id=None` for jobs, which act for no user. A job kind without a handler is retried and ends `dead`, so a deploy mistake raises the alert instead of failing quietly.
+- Logs carry job id, tenant id, kind, attempt and the error type, never the error message (it may quote content; the message is stored in `jobs.last_error`).
+- Verified: 10 integration tests: a job runs once and is done; a handler sees only its job's tenant and no user; errors are retried after backoff; `NonRetryable` fails the job; a timed-out attempt is cancelled and retried; a kind without a handler is retried; never more jobs at once than the concurrency; stopping lets the running job finish and claims nothing new; a lost lease cancels the attempt and records nothing; a real SIGTERM to `serve` lets the running job finish. Mutations caught: removing the drain on stop (two tests), and removing the cancel on a lost lease, which the first version of the test missed because the handler's own timeout fired first (fixed). Ran `python -m lotse.worker` against the local database: JSON log lines, exit code 0 on SIGTERM. `make check`: 81 unit tests; 112 integration and isolation tests pass.
 
 ### 2026-12-10 · M1 slice 3 (job queue)
 

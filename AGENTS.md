@@ -30,6 +30,7 @@ All run from the repository root and were verified on 2026-11-16.
 | Migrations | `make migrate` |
 | Demo tenants and users | `make seed` |
 | Run the API | `make run`, then `http://localhost:8000/docs` |
+| Run the job worker | `make worker` (SIGTERM or Ctrl+C lets running jobs finish) |
 | Smoke test, local | `API_URL=http://localhost:8000 AUTH_URL=http://localhost:8080/auth SMOKE_PASSWORD=demo_dev deploy/smoke.sh` |
 | Chart | `helm lint deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml` |
 | Terraform | `terraform fmt -check -recursive deploy/terraform`, then `validate` and `test` in `envs/demo` |

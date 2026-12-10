@@ -2,6 +2,10 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-10 · M1 slice 4
+
+**Two worker tests passed with the code they guard removed.** The stop test ran with a concurrency of 1, so the loop sat waiting for a free slot and never reached the drain; the lost-lease test let the handler's own 5-second timeout cancel the attempt. Found by mutating the worker. Fix: the stop test leaves a slot free, and the lost-lease test uses a 60-second timeout and expects the cancel within 2 seconds.
+
 ## 2026-12-04 · M1 slice 2
 
 **A check on two columns gets a generic name.** `CHECK (starts_with(s3_key, 'tenants/' || tenant_id::text || '/'))` was named `document_versions_check`, not after the key column, so a test matching the name failed. Fix: name the constraint (`s3_key_in_tenant_prefix`).
