@@ -11,16 +11,17 @@ Delivery is at least once, so every handler must be idempotent.
 
 import json
 import random
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lotse.core.db import PlatformDB
+from lotse.core.db import PlatformDB, tenant_session_for
 from lotse.core.ids import new_id
 
 LEASE = timedelta(minutes=5)
@@ -42,6 +43,30 @@ class Job:
     payload: dict[str, Any]
     attempts: int
     max_attempts: int
+
+
+@dataclass(frozen=True, slots=True)
+class JobContext:
+    """What a handler gets: the job, and transactions bound to the job's tenant only."""
+
+    job: Job
+    _sessions: async_sessionmaker[AsyncSession]
+
+    def tenant_session(self) -> AbstractAsyncContextManager[AsyncSession]:
+        """One transaction in the job's tenant. Open several for long work, so no
+        transaction stays open across a slow call such as an embedding request."""
+        return tenant_session_for(self._sessions, self.job.tenant_id, None)
+
+
+Handler = Callable[[JobContext], Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class HandlerSpec:
+    """A handler and how long one attempt may take before it is cancelled and retried."""
+
+    run: Handler
+    timeout: timedelta
 
 
 def backoff(attempt: int, jitter: Callable[[float, float], float] = random.uniform) -> timedelta:

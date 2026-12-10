@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup check fmt audit test test-int up down migrate seed run
+.PHONY: help setup check fmt audit test test-int up down migrate seed run worker
 
 help:  ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -42,3 +42,6 @@ seed:  ## Create the two demo tenants and their members (idempotent)
 
 run:  ## Run the API with reload on http://localhost:8000
 	uv run uvicorn lotse.main:create_app --factory --reload --port 8000 --log-config backend/logging.json
+
+worker:  ## Run the job worker (stop with Ctrl+C; running jobs finish first)
+	uv run python -m lotse.worker --log-config backend/logging.json

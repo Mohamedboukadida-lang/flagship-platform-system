@@ -41,13 +41,15 @@ async def ping(engine: AsyncEngine) -> None:
 
 @asynccontextmanager
 async def tenant_session_for(
-    factory: async_sessionmaker[AsyncSession], tenant_id: UUID, user_id: UUID
+    factory: async_sessionmaker[AsyncSession], tenant_id: UUID, user_id: UUID | None
 ) -> AsyncIterator[AsyncSession]:
     """One transaction scoped to one tenant. The single place tenant context is set.
 
     set_config(..., true) is transaction-local: the setting cannot leak to the next user of
     this pooled connection. A commit inside the block ends the context, after which
     row-level security shows zero rows rather than another tenant's.
+
+    `user_id` is None for background jobs, which act for no user: `app_user()` is then NULL.
     """
     async with factory() as session, session.begin():
         await session.execute(
@@ -55,7 +57,7 @@ async def tenant_session_for(
                 "SELECT set_config('app.tenant_id', :tenant, true), "
                 "set_config('app.user_id', :user, true)"
             ),
-            {"tenant": str(tenant_id), "user": str(user_id)},
+            {"tenant": str(tenant_id), "user": "" if user_id is None else str(user_id)},
         )
         yield session
 

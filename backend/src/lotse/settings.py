@@ -41,6 +41,9 @@ class Settings(StorageSettings):
     # OTLP/HTTP traces endpoint, e.g. http://otel-collector:4318/v1/traces. Unset: no export.
     otlp_endpoint: str | None = None
 
+    # Jobs one worker process runs at the same time.
+    worker_concurrency: int = Field(default=4, ge=1, le=32)
+
 
 @lru_cache
 def get_settings() -> Settings:
