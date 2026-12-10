@@ -2,7 +2,8 @@
 
 Two roles reach the database at runtime, neither can bypass row-level security:
 - lotse_app: tenant tables, always through a tenant-scoped session.
-- lotse_platform: a handful of SECURITY DEFINER functions (membership resolution).
+- lotse_platform: a handful of SECURITY DEFINER functions (membership resolution, and the
+  job queue in core/jobs.py).
 """
 
 from collections.abc import AsyncIterator, Mapping, Sequence

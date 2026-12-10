@@ -115,6 +115,11 @@ async def test_commit_inside_a_tenant_session_ends_the_context(
         "ALTER TABLE chunks DISABLE ROW LEVEL SECURITY",
         "DROP POLICY tenant_isolation ON documents",
         "CREATE EXTENSION IF NOT EXISTS pg_trgm",
+        "SELECT * FROM jobs",
+        "UPDATE jobs SET status = 'done'",
+        "DELETE FROM jobs",
+        "SELECT * FROM claim_job('worker', 60)",
+        "SELECT complete_job(gen_random_uuid(), 'worker')",
         "SELECT * FROM pg_authid",
         "SELECT * FROM tenants",
         "SELECT * FROM users",
@@ -134,7 +139,7 @@ async def test_app_role_cannot_escape(
 async def test_platform_role_reaches_only_its_functions(database: str, world: World) -> None:
     conn = await asyncpg.connect(dsn("lotse_platform", PLATFORM_PASSWORD, TEST_DB))
     try:
-        for table in ("tenants", "users", "memberships"):
+        for table in ("tenants", "users", "memberships", "jobs"):
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 await conn.execute(f"SELECT * FROM {table}")
         rows = await conn.fetch("SELECT * FROM list_user_tenants($1)", world.bob)
@@ -174,6 +179,7 @@ async def assert_tenant_tables_protected(admin: asyncpg.Connection) -> None:
         "documents",
         "document_versions",
         "chunks",
+        "jobs",
     }
     for table in tables:
         name = table["relname"]
@@ -238,3 +244,17 @@ async def test_the_gate_catches_an_unprotected_table(
             await assert_tenant_tables_protected(admin)
     finally:
         await admin.execute("DROP TABLE sneaky")
+
+
+async def test_jobs_can_only_be_added_for_the_own_tenant(
+    sessions: async_sessionmaker[AsyncSession], world: World
+) -> None:
+    with pytest.raises(DBAPIError, match="row-level security"):
+        async with db.tenant_session_for(sessions, world.tenant_a, world.alice) as session:
+            await session.execute(
+                text(
+                    "INSERT INTO jobs (id, tenant_id, kind) "
+                    "VALUES (gen_random_uuid(), :t, 'ingest_document')"
+                ),
+                {"t": world.tenant_b},
+            )

@@ -22,7 +22,9 @@ from alembic import command
 from alembic.config import Config
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from lotse.core import db
 from lotse.core.ids import new_id
 from lotse.main import create_app
 from lotse.settings import Settings
@@ -161,6 +163,19 @@ def make_settings(jwks: Jwks, **overrides: Any) -> Settings:
 @pytest.fixture
 def settings(jwks: Jwks) -> Settings:
     return make_settings(jwks)
+
+
+@pytest.fixture
+async def engine(settings: Settings, database: str) -> AsyncIterator[AsyncEngine]:
+    """Engine for lotse_app, the role the API and the worker use for tenant tables."""
+    engine = db.create_engine(settings.database_url)
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+def sessions(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return db.create_session_factory(engine)
 
 
 @pytest.fixture
