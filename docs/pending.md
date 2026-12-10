@@ -38,7 +38,7 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 | --- | --- | --- |
 | ~~1~~ | ~~Object store~~ | Done 2026-11-25 (RustFS locally; see `docs/progress.md`) |
 | ~~2~~ | ~~Schema: collections, grants, documents, versions, chunks~~ | Done 2026-12-04 (see `docs/progress.md`) |
-| 3 | Job queue: `jobs` table, `core/jobs.py` with `enqueue` inside the caller's transaction, claim with `SKIP LOCKED`, lease, backoff, `dead` after the last attempt | Unit tests for backoff; integration: two workers never claim the same job; an expired lease is claimed again; a rolled-back request leaves no job |
+| ~~3~~ | ~~Job queue~~ | Done 2026-12-10 (see `docs/progress.md`) |
 | 4 | Worker process `lotse.worker`: semaphore, per-kind timeout, graceful stop on SIGTERM, tenant session from the job row | Integration: SIGTERM lets the running job finish; a handler error requeues with backoff; the worker sees only the job's tenant |
 | 5 | Collections and upload API: `POST/GET /v1/collections`, `POST /v1/collections/{id}/documents` returns a presigned PUT, `POST /v1/documents/{id}/complete` checks size and SHA-256 and enqueues `ingest_document` | Integration: happy path; changed file gets 409; same hash is a no-op; another tenant's id is 404; `documents:write` required |
 | 6 | Parse and chunk: PDF, Markdown, plain text into sections; `chunk.py` per the spec (token target 400, overlap 60, never across headings) | Unit tests with small fixtures, including an oversized paragraph and a heading-only section; type sniffing rejects a renamed file |
@@ -49,6 +49,7 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 
 Notes for later slices:
 
+- Slice 4: `JobQueue` is ready (`core/jobs.py`). The worker should call `heartbeat` about every third of the lease and stop a job when it returns False; throw away the result when `complete` returns False; raise `NonRetryable` for bad input (status `failed`, no alert). `dead` jobs need the alert from spec section 13 (M4). Done jobs are never deleted yet; add a cleanup when the table grows.
 - Slice 5: restricted collections are not enforced by row-level security; `collection_grants` must be checked in the service and in the retrieval query. Every endpoint that reads a collection needs a test with a non-granted member.
 - Slice 7: the embedding model is `nomic-embed-text`, 768 dimensions (ADR 0005). The model name in settings and the column size must change together.
 - Slice 9: the local pgvector is 0.8.7, which has iterative index scans (`hnsw.iterative_scan`). The spec warns that an HNSW scan with a tenant filter can return too few rows for a small tenant; test that with two tenants of very different sizes.

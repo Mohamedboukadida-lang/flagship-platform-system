@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 and 2 of 10 done | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 3 of 10 done | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,14 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-10 · M1 slice 3 (job queue)
+
+- Migration `0003`: the `jobs` table with forced row-level security. `lotse_app` may only insert, so the API can add a job in its own transaction for its own tenant and nothing else. The worker reaches jobs of every tenant only through four `SECURITY DEFINER` functions granted to `lotse_platform` (`claim_job`, `extend_job_lease`, `complete_job`, `fail_job`), the same route as membership resolution (ADR 0002).
+- Claiming: `FOR UPDATE SKIP LOCKED`, a 5-minute lease, expired leases claimable again, and tenants with fewer running jobs first (the spec's fairness rule). Every settling call carries the worker id: a worker whose lease was taken over cannot complete, fail or extend the job.
+- `core/jobs.py`: `enqueue` (tenant taken from the session, never passed in), `backoff` (10 s, 40 s, 160 s, 640 s, then 40 min at most, 20 % jitter), `JobQueue`, `NonRetryable`.
+- Deviations from the spec sketch: `tenant_id` is `NOT NULL` (every M1 job belongs to a tenant; relaxing it later is an expand step). A `NonRetryable` error ends as `failed`, running out of attempts as `dead`, so only `dead` needs an alert. A lease that expires on the last attempt makes the job `dead` instead of running it again, since it probably killed its worker. The payload must be a flat object of at most 2 KB: ids only, never content.
+- Verified: 16 new unit tests (backoff schedule and jitter, payload rules); 21 new integration and isolation tests: an enqueued job is claimed with its tenant and payload, a rolled-back request leaves no job, no tenant context means no job, 3 pools making 30 concurrent claims over 20 jobs claim each exactly once, a row locked by another claim is skipped, an expired lease is reclaimed and fences the old worker, heartbeat, backoff, `dead` after 5 attempts, `failed` at once, fairness, payload limits, and the API role cannot read, change or claim jobs. Three mutations each failed their test: dropping `SKIP LOCKED`, dropping the worker check in `complete_job`, dropping the fairness order. Upgrade, downgrade and upgrade on a scratch database. `make check`: 81 unit tests; 102 integration and isolation tests pass.
 
 ### 2026-12-04 · M1 slice 2 (document schema)
 
