@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 4 of 10 done | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 5 of 10 done; behind plan (ends 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,14 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-14 · M1 slice 5 (collections and upload API)
+
+- `modules/documents`: `GET` and `POST /v1/collections` (cursor pages, names unique per tenant), `POST /v1/collections/{id}/documents` (registers the document and version 1, returns a presigned PUT bound to size, type and SHA-256), `POST /v1/documents/{id}/complete` (checks the stored size and SHA-256, then sets `processing` and enqueues `ingest_document` in one transaction, under a row lock).
+- Accepted files: PDF, Markdown and plain text up to 25 MB, the types the M1 parsers will read. DOCX and HTML join with their parsers.
+- The same file in the same collection is not registered twice: once uploaded it returns the existing document with nothing to upload; before its upload it returns a fresh URL for the same document. A stored file that differs from its registration is deleted and answered with 409.
+- Collection access (ADR 0006): tenant collections are open to every member, restricted ones to granted users, admins see all through the new `collections:manage` permission. The rule is one SQL function, `collection_access`, in migration `0004`, for the API now and retrieval in M2. Hidden collections answer 404, like another tenant's.
+- Verified: 13 new unit tests (request limits; permission checks before any database or store call) and 17 new integration and isolation tests (the full flow through the API, RustFS and Postgres; complete twice; a second complete racing an uncommitted first; the same file before and after upload; a changed file; complete before upload; another tenant's ids; restricted collections with and without grants; the creator's grant; unique names; pagination; invalid registrations; `collection_access` blind to another tenant's grants). Mutations caught: no row lock, no checksum comparison, write grants ignored. Upgrade, downgrade and upgrade on a scratch database. `make check`: 94 unit tests; 129 integration and isolation tests pass.
 
 ### 2026-12-10 · M1 slice 4 (worker process)
 

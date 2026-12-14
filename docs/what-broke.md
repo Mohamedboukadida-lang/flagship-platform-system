@@ -2,6 +2,12 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-14 · M1 slice 5
+
+**Two mutations survived and looked like passes.** Passing `-q` on top of the project's `addopts = "-q"` hides pytest's summary line, so a run with every test passing printed nothing. Behind that: five concurrent `complete` calls queued one job even without the row lock, because the requests happened not to overlap; and the "changed file" test used a file of another size, so the size check caught it before the checksum mattered. Fix: the race test now holds the first transaction open while the second runs, and the changed file has the same size. Mutation runs now print the summary line.
+
+**Ruff's S608 flagged the access-checked queries.** They were built from a shared condition string, a false positive. Fix: the condition became the SQL function `collection_access`, so every query is a literal, and retrieval can reuse the same rule.
+
 ## 2026-12-10 · M1 slice 4
 
 **Two worker tests passed with the code they guard removed.** The stop test ran with a concurrency of 1, so the loop sat waiting for a free slot and never reached the drain; the lost-lease test let the handler's own 5-second timeout cancel the attempt. Found by mutating the worker. Fix: the stop test leaves a slot free, and the lost-lease test uses a 60-second timeout and expects the cancel within 2 seconds.
