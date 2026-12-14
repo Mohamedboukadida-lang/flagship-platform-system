@@ -70,11 +70,12 @@ def test_garbage_is_rejected(verifier: TokenVerifier) -> None:
         verifier.decode("not-a-token")
 
 
-def test_role_permissions_match_the_spec_table() -> None:
+def test_role_permissions_match_the_spec_table_and_adr_0006() -> None:
     member, approver, admin = (ROLE_PERMISSIONS[r] for r in ("member", "approver", "admin"))
     assert member == {"chat:use", "runs:create", "documents:read", "documents:write"}
     assert approver - member == {"approvals:decide"}
     assert admin - approver == {
+        "collections:manage",
         "datasources:manage",
         "members:manage",
         "budgets:manage",

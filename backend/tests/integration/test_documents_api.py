@@ -1,0 +1,318 @@
+"""Collections and the upload flow, end to end: API, Postgres and the local S3 server."""
+
+import asyncio
+import base64
+import hashlib
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from lotse.core import db
+from lotse.core.auth import ROLE_PERMISSIONS, Principal
+from lotse.core.storage import ObjectStore
+from lotse.modules.documents import service
+
+from ..conftest import Jwks, World
+
+BODY = b"%PDF-1.7 synthetic leave policy\n" * 50
+# Same size, other bytes: only the checksum can tell them apart.
+OTHER = BODY.replace(b"leave", b"LEAVE")
+
+
+def sha(data: bytes) -> str:
+    return base64.b64encode(hashlib.sha256(data).digest()).decode()
+
+
+def auth(token: str, tenant: str = "tenant-a") -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}", "X-Tenant": tenant}
+
+
+@pytest.fixture
+async def objects(app: FastAPI) -> ObjectStore:
+    store: ObjectStore = app.state.resources.objects
+    await store.ensure_bucket()
+    return store
+
+
+@pytest.fixture
+async def s3() -> AsyncIterator[httpx.AsyncClient]:
+    """Plays the browser: uploads straight to the store, never through the API."""
+    async with httpx.AsyncClient(trust_env=False, timeout=10) as client:
+        yield client
+
+
+class Api:
+    def __init__(self, client: httpx.AsyncClient, jwks: Jwks) -> None:
+        self.client, self.jwks = client, jwks
+
+    async def call(
+        self, method: str, path: str, sub: str = "sub-adam", tenant: str = "tenant-a", **kw: Any
+    ) -> httpx.Response:
+        return await self.client.request(
+            method, path, headers=auth(self.jwks.token(sub), tenant), **kw
+        )
+
+    async def collection(self, name: str = "Handbook", sub: str = "sub-adam", **kw: Any) -> str:
+        response = await self.call("POST", "/v1/collections", sub, json={"name": name, **kw})
+        assert response.status_code == 201, response.text
+        return str(response.json()["id"])
+
+    async def register(
+        self, collection: str, data: bytes = BODY, sub: str = "sub-adam", tenant: str = "tenant-a"
+    ) -> httpx.Response:
+        body = {"title": "Leave policy", "mime": "application/pdf", "bytes": len(data)}
+        return await self.call(
+            "POST",
+            f"/v1/collections/{collection}/documents",
+            sub,
+            tenant,
+            json={**body, "sha256": sha(data)},
+        )
+
+    async def complete(
+        self, document: str, sub: str = "sub-adam", tenant: str = "tenant-a"
+    ) -> httpx.Response:
+        return await self.call("POST", f"/v1/documents/{document}/complete", sub, tenant)
+
+
+@pytest.fixture
+def api(client: httpx.AsyncClient, jwks: Jwks, world: World, objects: ObjectStore) -> Api:
+    return Api(client, jwks)
+
+
+async def put(s3: httpx.AsyncClient, upload: dict[str, Any], data: bytes = BODY) -> int:
+    response = await s3.put(upload["url"], content=data, headers=upload["headers"])
+    return response.status_code
+
+
+async def jobs(admin: asyncpg.Connection) -> list[tuple[UUID, str, str]]:
+    rows = await admin.fetch("SELECT tenant_id, kind, payload::text AS payload FROM jobs")
+    return [(r["tenant_id"], r["kind"], r["payload"]) for r in rows]
+
+
+async def test_upload_flow_registers_uploads_completes_and_queues_ingestion(
+    api: Api, s3: httpx.AsyncClient, admin: asyncpg.Connection, world: World
+) -> None:
+    collection = await api.collection()
+    listed = (await api.call("GET", "/v1/collections")).json()
+    assert [c["id"] for c in listed["items"]] == [collection]
+
+    registered = await api.register(collection)
+    assert registered.status_code == 201, registered.text
+    body = registered.json()
+    document = body["document"]["id"]
+    assert body["document"]["status"] == "pending"
+    assert body["upload"]["method"] == "PUT"
+    assert body["upload"]["headers"] == {
+        "Content-Type": "application/pdf",
+        "x-amz-checksum-sha256": sha(BODY),
+    }
+    assert await put(s3, body["upload"]) == 200
+
+    completed = await api.complete(document)
+    assert completed.status_code == 202, completed.text
+    assert completed.json()["status"] == "processing"
+    assert await jobs(admin) == [
+        (world.tenant_a, "ingest_document", f'{{"version": 1, "document_id": "{document}"}}')
+    ]
+
+
+async def test_completing_twice_queues_one_ingestion(
+    api: Api, s3: httpx.AsyncClient, admin: asyncpg.Connection
+) -> None:
+    body = (await api.register(await api.collection())).json()
+    assert await put(s3, body["upload"]) == 200
+    first = await api.complete(body["document"]["id"])
+    second = await api.complete(body["document"]["id"])
+    assert (first.status_code, second.status_code) == (202, 202)
+    assert second.json()["status"] == "processing"
+    assert len(await jobs(admin)) == 1
+
+
+async def test_a_complete_racing_an_uncommitted_one_queues_nothing_more(
+    api: Api,
+    s3: httpx.AsyncClient,
+    admin: asyncpg.Connection,
+    objects: ObjectStore,
+    sessions: async_sessionmaker[AsyncSession],
+    world: World,
+) -> None:
+    body = (await api.register(await api.collection())).json()
+    assert await put(s3, body["upload"]) == 200
+    document = UUID(body["document"]["id"])
+    adam = Principal(world.adam, world.tenant_a, "member", ROLE_PERMISSIONS["member"])
+
+    async def complete() -> str:
+        async with db.tenant_session_for(sessions, world.tenant_a, world.adam) as session:
+            return (await service.complete_upload(session, adam, objects, document)).status
+
+    async with db.tenant_session_for(sessions, world.tenant_a, world.adam) as first:
+        await service.complete_upload(first, adam, objects, document)
+        second = asyncio.create_task(complete())
+        await asyncio.sleep(0.5)
+        assert not second.done()  # waits for the first transaction's row lock
+    assert await asyncio.wait_for(second, timeout=5) == "processing"
+    assert len(await jobs(admin)) == 1
+
+
+async def test_the_same_file_again_is_a_no_op_once_uploaded(
+    api: Api, s3: httpx.AsyncClient, admin: asyncpg.Connection
+) -> None:
+    collection = await api.collection()
+    body = (await api.register(collection)).json()
+    assert await put(s3, body["upload"]) == 200
+    assert (await api.complete(body["document"]["id"])).status_code == 202
+
+    again = await api.register(collection)
+    assert again.status_code == 200
+    assert again.json()["document"]["id"] == body["document"]["id"]
+    assert again.json()["upload"] is None
+    assert await admin.fetchval("SELECT count(*) FROM documents") == 1
+
+
+async def test_the_same_file_before_its_upload_gets_a_fresh_url_for_the_same_document(
+    api: Api, s3: httpx.AsyncClient, admin: asyncpg.Connection
+) -> None:
+    collection = await api.collection()
+    first = (await api.register(collection)).json()
+    again = await api.register(collection)
+    assert again.status_code == 200
+    assert again.json()["document"]["id"] == first["document"]["id"]
+    assert await put(s3, again.json()["upload"]) == 200
+    assert (await api.complete(first["document"]["id"])).status_code == 202
+    assert await admin.fetchval("SELECT count(*) FROM document_versions") == 1
+
+
+async def test_a_changed_file_is_refused_deleted_and_not_ingested(
+    api: Api, s3: httpx.AsyncClient, admin: asyncpg.Connection, objects: ObjectStore, world: World
+) -> None:
+    body = (await api.register(await api.collection())).json()
+    document = body["document"]["id"]
+    key = await admin.fetchval("SELECT s3_key FROM document_versions")
+    # Another file under the same key, the way a second, unchecked writer would put it.
+    url = objects.presign_put(
+        world.tenant_a,
+        key,
+        content_type="application/pdf",
+        content_length=len(OTHER),
+        sha256_b64=sha(OTHER),
+    )
+    upload = {
+        "url": url,
+        "headers": {"Content-Type": "application/pdf", "x-amz-checksum-sha256": sha(OTHER)},
+    }
+    assert await put(s3, upload, OTHER) == 200
+
+    response = await api.complete(document)
+    assert response.status_code == 409
+    assert "register it again" in response.json()["detail"]
+    assert await objects.head(world.tenant_a, key) is None
+    assert await jobs(admin) == []
+    assert await admin.fetchval("SELECT status FROM documents") == "pending"
+
+
+async def test_the_store_refuses_a_body_other_than_the_registered_one(
+    api: Api, s3: httpx.AsyncClient
+) -> None:
+    body = (await api.register(await api.collection())).json()
+    assert await put(s3, body["upload"], OTHER) != 200
+
+
+async def test_completing_before_the_upload_is_a_conflict(
+    api: Api, admin: asyncpg.Connection
+) -> None:
+    body = (await api.register(await api.collection())).json()
+    response = await api.complete(body["document"]["id"])
+    assert response.status_code == 409
+    assert response.json()["detail"] == "the file has not been uploaded yet"
+    assert await jobs(admin) == []
+
+
+async def test_another_tenants_collection_and_document_are_404(
+    api: Api, s3: httpx.AsyncClient, admin: asyncpg.Connection
+) -> None:
+    collection = await api.collection()
+    body = (await api.register(collection)).json()
+    assert await put(s3, body["upload"]) == 200
+
+    assert (await api.register(collection, sub="sub-bob", tenant="tenant-b")).status_code == 404
+    complete = await api.complete(body["document"]["id"], sub="sub-bob", tenant="tenant-b")
+    assert complete.status_code == 404
+    listed = (await api.call("GET", "/v1/collections", "sub-bob", "tenant-b")).json()
+    assert listed["items"] == []
+    assert await jobs(admin) == []
+
+
+async def test_a_restricted_collection_is_invisible_without_a_grant(
+    api: Api, admin: asyncpg.Connection, world: World
+) -> None:
+    restricted = await api.collection("Board minutes", sub="sub-alice", visibility="restricted")
+    public = await api.collection("Handbook", sub="sub-alice")
+
+    listed = (await api.call("GET", "/v1/collections")).json()
+    assert [c["id"] for c in listed["items"]] == [public]
+    assert (await api.register(restricted)).status_code == 404
+
+    admin_view = (await api.call("GET", "/v1/collections", "sub-alice")).json()
+    assert {c["id"] for c in admin_view["items"]} == {restricted, public}
+
+    await admin.execute(
+        "INSERT INTO collection_grants (tenant_id, collection_id, user_id, can_write) "
+        "VALUES ($1, $2, $3, false)",
+        world.tenant_a,
+        UUID(restricted),
+        world.adam,
+    )
+    listed = (await api.call("GET", "/v1/collections")).json()
+    assert {c["id"] for c in listed["items"]} == {restricted, public}
+    assert (await api.register(restricted)).status_code == 403
+
+
+async def test_the_creator_of_a_restricted_collection_can_upload_to_it(api: Api) -> None:
+    restricted = await api.collection("My notes", visibility="restricted")
+    assert (await api.register(restricted)).status_code == 201
+
+
+async def test_collection_names_are_unique_per_tenant(api: Api) -> None:
+    await api.collection("Handbook")
+    again = await api.call("POST", "/v1/collections", json={"name": "Handbook"})
+    assert again.status_code == 409
+    other_tenant = await api.call(
+        "POST", "/v1/collections", "sub-bob", "tenant-b", json={"name": "Handbook"}
+    )
+    assert other_tenant.status_code == 201
+
+
+async def test_collections_are_listed_in_pages(api: Api) -> None:
+    created = [await api.collection(f"Collection {n}") for n in range(3)]
+    first = (await api.call("GET", "/v1/collections", params={"limit": 2})).json()
+    assert [c["id"] for c in first["items"]] == created[:2]
+    assert first["next_cursor"] == created[1]
+    second = (
+        await api.call(
+            "GET", "/v1/collections", params={"limit": 2, "cursor": first["next_cursor"]}
+        )
+    ).json()
+    assert [c["id"] for c in second["items"]] == created[2:]
+    assert second["next_cursor"] is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"title": "x", "mime": "text/html", "bytes": 10, "sha256": sha(BODY)},
+        {"title": "x", "mime": "application/pdf", "bytes": 26 * 1024 * 1024, "sha256": sha(BODY)},
+        {"title": "x", "mime": "application/pdf", "bytes": 10, "sha256": "short"},
+    ],
+    ids=["type-not-accepted", "over-25-mb", "bad-sha"],
+)
+async def test_invalid_registrations_are_422(api: Api, body: dict[str, Any]) -> None:
+    collection = await api.collection()
+    response = await api.call("POST", f"/v1/collections/{collection}/documents", json=body)
+    assert response.status_code == 422

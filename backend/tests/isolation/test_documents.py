@@ -300,3 +300,15 @@ async def test_ending_a_membership_removes_its_grants(
     )
     rows = await admin.fetch("SELECT tenant_id FROM collection_grants")
     assert [r["tenant_id"] for r in rows] == [docs.b.tenant]
+
+
+async def test_collection_access_sees_only_the_session_tenants_grants(
+    sessions: async_sessionmaker[AsyncSession], docs: Docs
+) -> None:
+    """The access function runs as the caller: from another tenant, a grant is invisible."""
+    check = text("SELECT collection_access('restricted', :c, :u, false, true)")
+    params = {"c": docs.a.collection, "u": docs.a.user}
+    async with db.tenant_session_for(sessions, docs.a.tenant, docs.a.user) as session:
+        assert (await session.execute(check, params)).scalar_one() is True
+    async with db.tenant_session_for(sessions, docs.b.tenant, docs.b.user) as session:
+        assert (await session.execute(check, params)).scalar_one() is False

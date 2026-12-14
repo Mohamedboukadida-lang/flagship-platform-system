@@ -20,6 +20,8 @@ _TENANT_SLUG = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 _MEMBER = frozenset({"chat:use", "runs:create", "documents:read", "documents:write"})
 _APPROVER = _MEMBER | {"approvals:decide"}
 _ADMIN = _APPROVER | {
+    # Sees and writes every collection in the tenant, restricted ones included (ADR 0006).
+    "collections:manage",
     "datasources:manage",
     "members:manage",
     "budgets:manage",
