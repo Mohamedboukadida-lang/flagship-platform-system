@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 6 of 10 done; behind plan (ended 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 7 of 10 done; behind plan (ended 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,15 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-14 · M1 slice 7 (embeddings)
+
+- New package `lotse/llm`. `client.py`: `OpenAICompatibleClient.embed(model, texts)`, a `POST /embeddings` against an OpenAI-compatible endpoint (Ollama locally). Timeouts, refused connections, 408, 429 and 5xx raise `TransientProviderError`; any other status or a malformed answer raises `ProviderError`. Errors never quote the input or the response body, and the parser's error (which would) is not chained.
+- `embeddings.py`: `Embeddings.documents(texts)` and `.query(text)`. Callers say what a text is, not which model embeds it. Adds the `nomic-embed-text` task prefixes, embeds in batches of 32, and refuses vectors that do not fit `vector(768)`: wrong size, NaN or infinity, all zeros. `open_embeddings(settings)` builds it from the new `LOTSE_EMBED_*` settings (defaults suit Ollama on localhost).
+- `fake.py`: `FakeEmbeddingClient`, hashed bags of words (deterministic, unit length, texts sharing words rank closer), with queued failures for outage tests.
+- New import-linter contract: only `lotse.llm.client` imports httpx, which moved from the dev group to the runtime dependencies at the version already locked (0.28.1).
+- Deviation from the spec sketch: `embed` takes no `timeout` argument. ruff's ASYNC109 forbids it on async functions, so the client takes the timeout once, as the httpx per-request timeout.
+- Verified: 29 new unit tests against an httpx mock transport and the fake. 11 mutations each failed a test, after two tests were strengthened when their mutants survived: the content check now follows `__context__` as well as `__cause__`, and a timeout must be reported as one. Adding `import httpx` to a feature module breaks the new contract. `make check`: 156 unit tests, 5 contracts; 129 integration and isolation tests pass, 1 skipped (the Ollama test). Not verified: the optional test against a real Ollama, skipped here because the model registry is not reachable from the build session.
 
 ### 2026-12-14 · M1 slice 6 (parse and chunk)
 

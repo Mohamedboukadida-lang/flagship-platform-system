@@ -42,7 +42,7 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 | ~~4~~ | ~~Worker process~~ | Done 2026-12-10 (see `docs/progress.md`) |
 | ~~5~~ | ~~Collections and upload API~~ | Done 2026-12-14 (see `docs/progress.md`) |
 | ~~6~~ | ~~Parse and chunk~~ | Done 2026-12-14 (see `docs/progress.md`) |
-| 7 | Embeddings: a minimal `llm/client.py` with `embed()` against an OpenAI-compatible endpoint (Ollama locally), plus a fake for tests; import-linter contract that only `llm/` calls model endpoints | Unit tests with the fake; one integration test against Ollama marked optional |
+| ~~7~~ | ~~Embeddings~~ | Done 2026-12-14 (see `docs/progress.md`); the Ollama test has not run yet |
 | 8 | Ingest handler: download, parse, chunk, skip known `content_hash`, embed in batches, one transaction to swap versions and set `ready` | Integration: a document becomes `ready` with chunks; killing the worker mid-ingest and restarting finishes without duplicates (the exit gate) |
 | 9 | Search check: a plain hybrid query (vector and full text) over `chunks` to prove "searchable"; the real retrieval module is M2 | A question about a fixture PDF returns its chunk first; a 50-page PDF is searchable within 60 s locally |
 | 10 | Deploy pieces: worker Deployment in the chart, S3 bucket and pod access in Terraform, ADR 0007 (job table instead of a broker) | `helm lint`, `terraform validate` and `test`; ADR written |
@@ -58,7 +58,10 @@ Notes for later slices:
 - Chunks carry no page number (the spec's table has none). Citations that open a PDF at the right page need it; decide in M2.
 - Token counts are approximate (words and punctuation). Slice 7 may replace `count_tokens` with the model's tokenizer; `chunk_document` takes the counter as an argument.
 - DOCX and HTML (spec section 8 file types) are not parsed yet; the API does not accept them either.
-- Slice 7: the embedding model is `nomic-embed-text`, 768 dimensions (ADR 0005). The model name in settings and the column size must change together.
+- Embedding model: `nomic-embed-text`, 768 dimensions (ADR 0005). `LOTSE_EMBED_MODEL` and the `chunks.embedding` column change together; `Embeddings` refuses vectors of any other size.
+- The optional Ollama test (`backend/tests/integration/test_ollama.py`) has never run: the build session's network could not download the model. Run it once with Ollama on the host: `ollama pull nomic-embed-text`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 uv run pytest backend/tests/integration/test_ollama.py`. Ollama is not in `compose.yaml` yet; slice 9's 50-page check needs it locally.
+- Slice 8: the embedding client does not retry. A `TransientProviderError` (timeout, refused connection, 408, 429, 5xx) should leave the job to the queue's backoff; a plain `ProviderError` (unknown model, malformed answer) too, since the spec retries embedding failures and `dead` raises the alert. Retries, circuit breaker and fallback tiers belong to the M2 gateway.
+- Slice 10: the chart passes `LOTSE_EMBED_BASE_URL` (and the model) to the worker and the API; the demo node needs an Ollama with the model.
 - Slice 9: the local pgvector is 0.8.7, which has iterative index scans (`hnsw.iterative_scan`). The spec warns that an HNSW scan with a tenant filter can return too few rows for a small tenant; test that with two tenants of very different sizes.
 - Slice 10: the worker Deployment uses the API image with `python -m lotse.worker --log-config backend/logging.json`. Its `terminationGracePeriodSeconds` must exceed the longest handler timeout, or a rollout cuts jobs off (they then rerun after the 5-minute lease). It serves no HTTP, so no HTTP probes.
 - Slice 10: create the files bucket with the name Terraform already computes (`<name>-files-<account>`), give the API and worker pods access to it, and add the object store to `/readyz`.
