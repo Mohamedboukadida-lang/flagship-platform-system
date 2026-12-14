@@ -44,6 +44,16 @@ class Settings(StorageSettings):
     # Jobs one worker process runs at the same time.
     worker_concurrency: int = Field(default=4, ge=1, le=32)
 
+    # Embeddings (ADR 0005): an OpenAI-compatible endpoint, Ollama locally. The model and
+    # the chunks.embedding column change together. nomic-embed-text expects task prefixes.
+    embed_base_url: str = "http://localhost:11434/v1"
+    embed_model: str = "nomic-embed-text"
+    embed_api_key: SecretStr | None = None  # Ollama needs none
+    embed_document_prefix: str = "search_document: "
+    embed_query_prefix: str = "search_query: "
+    embed_batch_size: int = Field(default=32, ge=1, le=256)
+    embed_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+
 
 @lru_cache
 def get_settings() -> Settings:

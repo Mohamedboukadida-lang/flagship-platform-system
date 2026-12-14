@@ -105,7 +105,7 @@ docs/                decisions/ (ADRs), runbooks/, progress.md, pending.md
 - Modular monolith: one API image, one worker image, shared packages, one PostgreSQL database.
 - `service.py` holds logic, takes a database session and a `Principal`, and imports no web framework. `api.py` is a thin router.
 - Modules call each other through `service.py` functions only, never through each other's tables.
-- Only `llm/` talks to model endpoints. Only `core/db.py` creates sessions. Enforced by import-linter contracts in `pyproject.toml`; add one for `llm/` when it lands.
+- Only `llm/` talks to model endpoints. Only `core/db.py` creates sessions. Enforced by import-linter contracts in `pyproject.toml` (for `llm/`: only `llm/client.py` may import httpx).
 - Every table carries `tenant_id` with a forced row-level security policy named `tenant_isolation`, except `tenants` and the platform tables listed in spec section 5. Platform tables get no grant to `lotse_app`; they are reached through `SECURITY DEFINER` functions granted to `lotse_platform` (ADR 0002). A new tenant table ships with its policy and an isolation test in the same change.
 - Tenant context is set in exactly one place (the tenant session factory), transaction-local.
 - The API never does slow work: anything over a few seconds becomes a job. Jobs are at-least-once, so every handler is idempotent.

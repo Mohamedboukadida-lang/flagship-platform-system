@@ -11,6 +11,7 @@ dependencies = [
     "asyncpg>=0.30",
     "boto3>=1.40",
     "fastapi>=0.165.0,<1",
+    "httpx>=0.28.1,<1",
     "opentelemetry-exporter-otlp-proto-http>=1.28",
     "opentelemetry-instrumentation-fastapi>=0.49b0",
     "opentelemetry-sdk>=1.28",
@@ -26,7 +27,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "boto3-stubs[s3]>=1.40",
-    "httpx>=0.27",
     "import-linter>=2.17",
     "mypy>=1.13",
     "pytest>=8.3",
@@ -104,4 +104,12 @@ type = "forbidden"
 source_modules = ["lotse"]
 forbidden_modules = ["asyncpg"]
 ignore_imports = ["lotse.core.db -> asyncpg"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "only llm.client talks to model endpoints"
+type = "forbidden"
+source_modules = ["lotse"]
+forbidden_modules = ["httpx"]
+ignore_imports = ["lotse.llm.client -> httpx"]
 allow_indirect_imports = true
