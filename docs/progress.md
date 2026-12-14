@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 5 of 10 done; behind plan (ends 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 6 of 10 done; behind plan (ended 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,12 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-14 · M1 slice 6 (parse and chunk)
+
+- `modules/ingestion/parse.py`: bytes and the registered type in, sections (heading path, paragraphs) out. Markdown headings form paths like `Handbook > Time off > Accrual`, and code fences stay whole; plain text is one section; PDFs (pypdf 7.3.1, new dependency) take headings from their bookmarks, page by page, and words hyphenated across lines are joined. The content must match the registered type: a PDF, zip, executable or image renamed to `.md` or `.txt`, non-UTF-8 text, NUL bytes and a text file registered as PDF are refused. Encrypted, broken and over-500-page PDFs are refused too. All refusals raise `UnsupportedFile`, a `NonRetryable`.
+- `modules/ingestion/chunk.py` per the spec: chunks never span sections, paragraphs are packed up to 400 tokens, consecutive chunks of a section share up to 60 tokens of whole tail sentences, a paragraph over the target is cut at sentence ends, then between words, then (a run of symbols) between characters. A heading without text gives no chunk. At most 5,000 chunks per document. The hash covers heading path and content.
+- Verified: 33 new unit tests with PDFs built in the test (pages, bookmarks, encryption), including an oversized paragraph, an oversized sentence, a heading-only section and renamed files. 15 mutations each failed a test (fence handling, hyphen joining, encryption and page limits, type sniffing, heading levels, page merging, nested bookmarks, empty headings, overlap, hash input, chunk limit, last chunk, sentence and character cuts). A generated 500-page PDF (1.3 MB) parses and chunks in 1.3 s into 715 chunks of at most 396 tokens. `make check`: 127 unit tests.
 
 ### 2026-12-14 · M1 slice 5 (collections and upload API)
 

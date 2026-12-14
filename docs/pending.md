@@ -41,7 +41,7 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 | ~~3~~ | ~~Job queue~~ | Done 2026-12-10 (see `docs/progress.md`) |
 | ~~4~~ | ~~Worker process~~ | Done 2026-12-10 (see `docs/progress.md`) |
 | ~~5~~ | ~~Collections and upload API~~ | Done 2026-12-14 (see `docs/progress.md`) |
-| 6 | Parse and chunk: PDF, Markdown, plain text into sections; `chunk.py` per the spec (token target 400, overlap 60, never across headings) | Unit tests with small fixtures, including an oversized paragraph and a heading-only section; type sniffing rejects a renamed file |
+| ~~6~~ | ~~Parse and chunk~~ | Done 2026-12-14 (see `docs/progress.md`) |
 | 7 | Embeddings: a minimal `llm/client.py` with `embed()` against an OpenAI-compatible endpoint (Ollama locally), plus a fake for tests; import-linter contract that only `llm/` calls model endpoints | Unit tests with the fake; one integration test against Ollama marked optional |
 | 8 | Ingest handler: download, parse, chunk, skip known `content_hash`, embed in batches, one transaction to swap versions and set `ready` | Integration: a document becomes `ready` with chunks; killing the worker mid-ingest and restarting finishes without duplicates (the exit gate) |
 | 9 | Search check: a plain hybrid query (vector and full text) over `chunks` to prove "searchable"; the real retrieval module is M2 | A question about a fixture PDF returns its chunk first; a 50-page PDF is searchable within 60 s locally |
@@ -53,6 +53,11 @@ Notes for later slices:
 - Restricted collections (ADR 0006): every query that reads documents or chunks filters with `collection_access(...)`, including the slice 9 search check and the M2 retrieval query, and gets a test with a member who has no grant.
 - Until slice 8 registers `ingest_document`, a running worker retries those jobs and marks them `dead`. Run `make worker` only after slice 8, or requeue them then.
 - Not built yet, though in the spec's endpoint table: `GET /v1/documents/{id}`, `DELETE /v1/documents/{id}`, and an endpoint to add or remove collection grants.
+- Slice 8: run `parse` and `chunk_document` off the event loop, in a subprocess: a thread cannot be stopped, so the 120 s parse timeout would not free the worker from a malformed PDF. `UnsupportedFile` is `NonRetryable`; its message is written for the uploader and can become the document's failure reason.
+- Slice 8: two chunks of one document can have the same `content_hash` (the same paragraph under the same heading twice). Skip-by-hash must reuse the embedding, not drop the chunk.
+- Chunks carry no page number (the spec's table has none). Citations that open a PDF at the right page need it; decide in M2.
+- Token counts are approximate (words and punctuation). Slice 7 may replace `count_tokens` with the model's tokenizer; `chunk_document` takes the counter as an argument.
+- DOCX and HTML (spec section 8 file types) are not parsed yet; the API does not accept them either.
 - Slice 7: the embedding model is `nomic-embed-text`, 768 dimensions (ADR 0005). The model name in settings and the column size must change together.
 - Slice 9: the local pgvector is 0.8.7, which has iterative index scans (`hnsw.iterative_scan`). The spec warns that an HNSW scan with a tenant filter can return too few rows for a small tenant; test that with two tenants of very different sizes.
 - Slice 10: the worker Deployment uses the API image with `python -m lotse.worker --log-config backend/logging.json`. Its `terminationGracePeriodSeconds` must exceed the longest handler timeout, or a rollout cuts jobs off (they then rerun after the 5-minute lease). It serves no HTTP, so no HTTP probes.
