@@ -21,20 +21,29 @@ import logging.config
 import os
 import signal
 import socket
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lotse.core import db
+from lotse.core import db, storage
 from lotse.core.jobs import LEASE, HandlerSpec, Job, JobContext, JobQueue
+from lotse.llm.embeddings import open_embeddings
+from lotse.modules.ingestion import pipeline as ingestion
 from lotse.settings import Settings, get_settings
 
 log = logging.getLogger("lotse.worker")
 
-# Job kinds and their handlers. Each slice that adds a job kind registers it here.
-HANDLERS: Mapping[str, HandlerSpec] = {}
+
+@asynccontextmanager
+async def handlers_for(settings: Settings) -> AsyncIterator[Mapping[str, HandlerSpec]]:
+    """Job kinds and their handlers, with the clients they share. Each slice that adds a
+    job kind registers it here."""
+    objects = storage.ObjectStore(storage.create_client(settings), settings.s3_bucket)
+    async with open_embeddings(settings) as embeddings:
+        yield {ingestion.INGEST_JOB: ingestion.handler(objects, embeddings)}
 
 
 class UnknownJobKind(Exception):
@@ -155,8 +164,13 @@ def worker_id() -> str:
     return f"{socket.gethostname()}-{os.getpid()}"
 
 
-async def serve(settings: Settings, handlers: Mapping[str, HandlerSpec] = HANDLERS) -> None:
-    """Run a worker until SIGTERM or SIGINT, then drain and close connections."""
+async def serve(settings: Settings, handlers: Mapping[str, HandlerSpec] | None = None) -> None:
+    """Run a worker until SIGTERM or SIGINT, then drain and close connections. Without
+    `handlers`, the ones of this build (`handlers_for`)."""
+    if handlers is None:
+        async with handlers_for(settings) as built:
+            await serve(settings, built)
+        return
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     signals = (signal.SIGTERM, signal.SIGINT)

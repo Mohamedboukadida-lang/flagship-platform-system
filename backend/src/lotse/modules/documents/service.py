@@ -13,8 +13,10 @@ store holds before it enqueues ingestion in the same transaction.
 
 import base64
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -284,3 +286,171 @@ def _upload(
         headers={"Content-Type": mime, "x-amz-checksum-sha256": sha},
         expires_at=datetime.now(UTC) + timedelta(seconds=PUT_URL_SECONDS),
     )
+
+
+# Ingestion (spec section 8). Called by the ingest job, which acts for the document's tenant
+# and no user: the permission check happened when the upload was completed. The job's
+# session is bound to the tenant, so row-level security still applies.
+
+
+@dataclass(frozen=True, slots=True)
+class IngestSource:
+    document_id: UUID
+    collection_id: UUID
+    version: int
+    s3_key: str
+    mime: str
+    sha256: bytes
+    bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class NewChunk:
+    ordinal: int
+    heading_path: str
+    content: str
+    token_count: int
+    content_hash: bytes
+    # None: copy the embedding of a stored chunk of this document with the same hash.
+    embedding: list[float] | None
+
+
+async def ingest_source(
+    session: AsyncSession, document_id: UUID, version: int
+) -> IngestSource | None:
+    """The file to ingest, or None when there is nothing to do: the document is gone, not
+    processing (done already, failed or deleted), or a newer version was registered since."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT d.id, d.collection_id, v.version, v.s3_key, v.mime, v.sha256, v.bytes "
+                "FROM documents d JOIN document_versions v ON v.document_id = d.id "
+                "WHERE d.id = :id AND v.version = :version AND d.status = 'processing' "
+                "AND NOT EXISTS ("
+                "  SELECT 1 FROM document_versions n "
+                "  WHERE n.document_id = d.id AND n.version > :version)"
+            ),
+            {"id": document_id, "version": version},
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return IngestSource(
+        row.id, row.collection_id, row.version, row.s3_key, row.mime, bytes(row.sha256), row.bytes
+    )
+
+
+async def prepare_chunks(
+    session: AsyncSession, source: IngestSource, hashes: Sequence[bytes]
+) -> tuple[set[int], set[bytes]]:
+    """Keep the work of an earlier attempt at this version: drop its stored chunks that no
+    longer match `hashes` (indexed by ordinal), then return the ordinals still stored and the
+    hashes whose embedding can be copied from any version of the document."""
+    params = {"id": source.document_id, "version": source.version, "hashes": list(hashes)}
+    await session.execute(
+        text(
+            "DELETE FROM chunks WHERE document_id = :id AND version = :version "
+            "AND (ordinal >= cardinality(CAST(:hashes AS bytea[])) "
+            "  OR content_hash <> (CAST(:hashes AS bytea[]))[ordinal + 1])"
+        ),
+        params,
+    )
+    rows = (
+        await session.execute(
+            text(
+                "SELECT version, ordinal, content_hash FROM chunks "
+                "WHERE document_id = :id AND content_hash = ANY(CAST(:hashes AS bytea[]))"
+            ),
+            params,
+        )
+    ).all()
+    stored = {r.ordinal for r in rows if r.version == source.version}
+    return stored, {bytes(r.content_hash) for r in rows}
+
+
+async def add_chunks(
+    session: AsyncSession, source: IngestSource, chunks: Sequence[NewChunk]
+) -> None:
+    """Insert chunks of the version being ingested. A chunk already stored is left alone."""
+    if not chunks:
+        return
+    await session.execute(
+        text(
+            "INSERT INTO chunks (id, tenant_id, document_id, collection_id, version, ordinal, "
+            "heading_path, content, token_count, content_hash, embedding) "
+            "SELECT :id, app_tenant(), :document, :collection, :version, :ordinal, "
+            ":heading_path, :content, :token_count, :hash, "
+            "COALESCE(CAST(CAST(:embedding AS text) AS vector), ("
+            "  SELECT embedding FROM chunks "
+            "  WHERE document_id = :document AND content_hash = :hash LIMIT 1)) "
+            "ON CONFLICT (tenant_id, document_id, version, ordinal) DO NOTHING"
+        ),
+        [
+            {
+                "id": new_id(),
+                "document": source.document_id,
+                "collection": source.collection_id,
+                "version": source.version,
+                "ordinal": c.ordinal,
+                "heading_path": c.heading_path,
+                "content": c.content,
+                "token_count": c.token_count,
+                "hash": c.content_hash,
+                "embedding": None if c.embedding is None else _vector(c.embedding),
+            }
+            for c in chunks
+        ],
+    )
+
+
+async def finish_ingest(
+    session: AsyncSession, source: IngestSource, chunk_count: int
+) -> Literal["ready", "superseded", "incomplete"]:
+    """Make the version current: drop other versions' chunks, set `ready`. Changes nothing
+    when the document moved on meanwhile (`superseded`: no longer processing, or a newer
+    version was registered, whose own job finishes the document) or a chunk is missing
+    (`incomplete`). Registering a version must lock the document row too (not built yet)."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT d.status, "
+                "EXISTS (SELECT 1 FROM document_versions n "
+                " WHERE n.document_id = d.id AND n.version > :version) AS newer, "
+                "(SELECT count(*) FROM chunks c "
+                " WHERE c.document_id = d.id AND c.version = :version) AS stored "
+                "FROM documents d WHERE d.id = :id FOR UPDATE"
+            ),
+            {"id": source.document_id, "version": source.version},
+        )
+    ).one_or_none()
+    if row is None or row.status != "processing" or row.newer:
+        return "superseded"
+    if row.stored != chunk_count:
+        return "incomplete"
+    params = {"id": source.document_id, "version": source.version}
+    await session.execute(
+        text("DELETE FROM chunks WHERE document_id = :id AND version <> :version"), params
+    )
+    await session.execute(
+        text(
+            "UPDATE documents SET status = 'ready', current_version = :version, "
+            "failure_reason = NULL, updated_at = now() WHERE id = :id"
+        ),
+        params,
+    )
+    return "ready"
+
+
+async def fail_ingest(session: AsyncSession, document_id: UUID, reason: str) -> None:
+    """Mark a document that is still processing as failed, with a reason for the uploader."""
+    await session.execute(
+        text(
+            "UPDATE documents SET status = 'failed', failure_reason = :reason, "
+            "updated_at = now() WHERE id = :id AND status = 'processing'"
+        ),
+        {"id": document_id, "reason": reason[:500]},
+    )
+
+
+def _vector(values: Sequence[float]) -> str:
+    return "[" + ",".join(repr(float(v)) for v in values) + "]"
