@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 7 of 10 done; behind plan (ended 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 8 of 10 done; behind plan (ended 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,16 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-15 · M1 slice 8 (ingest handler)
+
+- `modules/ingestion/pipeline.py`: the `ingest_document` job. It downloads the version's file (refused over 25 MB before reading), checks its SHA-256 against the registration, parses and chunks it in a child process, embeds new chunks in batches of 32 and commits each batch, then makes the version current in one transaction: chunks of other versions deleted, `current_version` set, status `ready`. Registered in the worker through `handlers_for(settings)`, with a 20-minute attempt timeout.
+- Resumable: every committed batch survives a crash, timeout or lost lease, and the next attempt embeds only what is missing. Chunks whose hash the document already has (an earlier version, a repeated passage) reuse the stored embedding. A repeated attempt changes nothing.
+- `modules/ingestion/runner.py`: the parser child gets the file on stdin, an empty environment and a 2 GiB address-space cap, and is killed when the 120-second parse timeout (or any cancellation) hits. A crash or garbled answer counts as an unreadable file.
+- Failures the uploader can act on (not the declared type, encrypted, no text, missing or changed file, parse timeout) set the document `failed` with a reason in the new column `documents.failure_reason` (migration `0005`) and end the job as `failed`. Other errors, such as an embedding outage, are retried with backoff; the last attempt marks the document `failed` as well.
+- The database steps live in `documents/service.py` (`ingest_source`, `prepare_chunks`, `add_chunks`, `finish_ingest`, `fail_ingest`), since the documents module owns those tables. They take the job's tenant session and no `Principal`: the job acts for the tenant, the permission was checked when the upload was completed.
+- `core/storage.py`: `ObjectStore.get(tenant, key, max_bytes)`.
+- Verified: 22 new integration tests and 9 new unit tests. The exit gate: a real worker process killed with SIGKILL after its first committed batch, then a second worker finishes the job (attempt 2) with 8 embeddings, 40 chunks and no duplicates. Also: batches and stored vectors, full text, rerun is a no-op, resume after cancellation, repeated passages inside and across batches, a new version reusing 39 of 40 embeddings, stale chunks after a chunking change, renamed and text-less files, missing and replaced files, parse timeout, outage then last attempt, skipped deleted documents, another tenant's job sees nothing, superseded and incomplete versions, duplicate inserts; the child's crash, garbage, environment and kill on cancel. 14 mutations each fail a test, after seven survivors of the first round led to five new tests and one fix (see `docs/what-broke.md`); one survivor is equivalent (dropping the already-stored filter only repeats inserts that `ON CONFLICT` ignores). Migration upgrade, downgrade, upgrade on a scratch database. `python -m lotse.worker` against the local stack: starts with the real handler, exits 0 on SIGTERM. `make check`: 165 unit tests; 151 integration and isolation tests pass, 1 skipped (the Ollama test). Not verified: ingestion with real Ollama embeddings.
 
 ### 2026-12-14 · M1 slice 7 (embeddings)
 

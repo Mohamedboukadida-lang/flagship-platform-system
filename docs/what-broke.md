@@ -2,6 +2,12 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-15 · M1 slice 8
+
+**A late job could make an old version current.** `finish_ingest` checked only that the document was still `processing`. If version 2 were registered while version 1 was being ingested, version 1's job would set the document `ready` at version 1, and version 2's job would then skip it for good. Found because a mutation removing a redundant `current_version` check survived. Fix: finishing leaves the document alone when a newer version exists, and a test registers version 2 mid-ingest.
+
+**Ruff's ASYNC109 refused a `timeout` parameter again,** this time on `parse_and_chunk`. Fix: the pipeline wraps the call in `asyncio.timeout`; the runner kills its child on any cancellation, so the timeout still frees the worker.
+
 ## 2026-12-14 · M1 slice 5
 
 **Two mutations survived and looked like passes.** Passing `-q` on top of the project's `addopts = "-q"` hides pytest's summary line, so a run with every test passing printed nothing. Behind that: five concurrent `complete` calls queued one job even without the row lock, because the requests happened not to overlap; and the "changed file" test used a file of another size, so the size check caught it before the checksum mattered. Fix: the race test now holds the first transaction open while the second runs, and the changed file has the same size. Mutation runs now print the summary line.

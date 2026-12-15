@@ -43,24 +43,26 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 | ~~5~~ | ~~Collections and upload API~~ | Done 2026-12-14 (see `docs/progress.md`) |
 | ~~6~~ | ~~Parse and chunk~~ | Done 2026-12-14 (see `docs/progress.md`) |
 | ~~7~~ | ~~Embeddings~~ | Done 2026-12-14 (see `docs/progress.md`); the Ollama test has not run yet |
-| 8 | Ingest handler: download, parse, chunk, skip known `content_hash`, embed in batches, one transaction to swap versions and set `ready` | Integration: a document becomes `ready` with chunks; killing the worker mid-ingest and restarting finishes without duplicates (the exit gate) |
+| ~~8~~ | ~~Ingest handler~~ | Done 2026-12-15 (see `docs/progress.md`) |
 | 9 | Search check: a plain hybrid query (vector and full text) over `chunks` to prove "searchable"; the real retrieval module is M2 | A question about a fixture PDF returns its chunk first; a 50-page PDF is searchable within 60 s locally |
 | 10 | Deploy pieces: worker Deployment in the chart, S3 bucket and pod access in Terraform, ADR 0007 (job table instead of a broker) | `helm lint`, `terraform validate` and `test`; ADR written |
 
 Notes for later slices:
 
-- Jobs: a new kind is registered in `HANDLERS` in `lotse/worker.py` with its timeout. Handlers raise `NonRetryable` for bad input (status `failed`, no alert). `dead` jobs need the alert from spec section 13 (M4). Done jobs are never deleted yet; add a cleanup when the table grows.
+- Jobs: a new kind is registered in `handlers_for` in `lotse/worker.py` with its timeout. Handlers raise `NonRetryable` for bad input (status `failed`, no alert). `dead` jobs need the alert from spec section 13 (M4). Done jobs are never deleted yet; add a cleanup when the table grows.
 - Restricted collections (ADR 0006): every query that reads documents or chunks filters with `collection_access(...)`, including the slice 9 search check and the M2 retrieval query, and gets a test with a member who has no grant.
-- Until slice 8 registers `ingest_document`, a running worker retries those jobs and marks them `dead`. Run `make worker` only after slice 8, or requeue them then.
 - Not built yet, though in the spec's endpoint table: `GET /v1/documents/{id}`, `DELETE /v1/documents/{id}`, and an endpoint to add or remove collection grants.
-- Slice 8: run `parse` and `chunk_document` off the event loop, in a subprocess: a thread cannot be stopped, so the 120 s parse timeout would not free the worker from a malformed PDF. `UnsupportedFile` is `NonRetryable`; its message is written for the uploader and can become the document's failure reason.
-- Slice 8: two chunks of one document can have the same `content_hash` (the same paragraph under the same heading twice). Skip-by-hash must reuse the embedding, not drop the chunk.
+- Retrieval (slice 9, M2) must also require `ch.version = d.current_version`, not only `d.status = 'ready'` as in the spec's hybrid query: chunks of a version being ingested are committed batch by batch next to the current ones.
+- A future endpoint that registers a new version must lock the document row (`FOR UPDATE`) and set it `processing` in the same transaction; `finish_ingest` relies on that to leave the document to the newest version's job.
+- Not emitted yet: the `invalidate_cache` job (no cache before M7, and a kind without a handler would end `dead`) and the `document.ready` event (no event bus yet). Add both with their consumers.
+- A document stays `processing` if its job dies without running its last attempt (a lease that expires on the last attempt makes the job `dead` in `claim_job`). The `dead` alert (M4) covers it; a sweep could mark such documents `failed`.
+- Slice 10: per running ingest job the worker holds the file (up to 25 MB) and the chunks in memory, and runs one parser process capped at 2 GiB of address space. Size the worker pod for `worker_concurrency` of those.
+- Slice 10: the parser child is `python -m lotse.modules.ingestion.runner` with an empty environment, so the image must import `lotse` without any variable set. Check it in the image smoke test.
 - Chunks carry no page number (the spec's table has none). Citations that open a PDF at the right page need it; decide in M2.
 - Token counts are approximate (words and punctuation). Slice 7 may replace `count_tokens` with the model's tokenizer; `chunk_document` takes the counter as an argument.
 - DOCX and HTML (spec section 8 file types) are not parsed yet; the API does not accept them either.
 - Embedding model: `nomic-embed-text`, 768 dimensions (ADR 0005). `LOTSE_EMBED_MODEL` and the `chunks.embedding` column change together; `Embeddings` refuses vectors of any other size.
 - The optional Ollama test (`backend/tests/integration/test_ollama.py`) has never run: the build session's network could not download the model. Run it once with Ollama on the host: `ollama pull nomic-embed-text`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 uv run pytest backend/tests/integration/test_ollama.py`. Ollama is not in `compose.yaml` yet; slice 9's 50-page check needs it locally.
-- Slice 8: the embedding client does not retry. A `TransientProviderError` (timeout, refused connection, 408, 429, 5xx) should leave the job to the queue's backoff; a plain `ProviderError` (unknown model, malformed answer) too, since the spec retries embedding failures and `dead` raises the alert. Retries, circuit breaker and fallback tiers belong to the M2 gateway.
 - Slice 10: the chart passes `LOTSE_EMBED_BASE_URL` (and the model) to the worker and the API; the demo node needs an Ollama with the model.
 - Slice 9: the local pgvector is 0.8.7, which has iterative index scans (`hnsw.iterative_scan`). The spec warns that an HNSW scan with a tenant filter can return too few rows for a small tenant; test that with two tenants of very different sizes.
 - Slice 10: the worker Deployment uses the API image with `python -m lotse.worker --log-config backend/logging.json`. Its `terminationGracePeriodSeconds` must exceed the longest handler timeout, or a rollout cuts jobs off (they then rerun after the 5-minute lease). It serves no HTTP, so no HTTP probes.
