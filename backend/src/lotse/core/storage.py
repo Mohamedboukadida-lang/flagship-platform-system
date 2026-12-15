@@ -36,6 +36,10 @@ class KeyOutsideTenant(ValueError):
     """A key that is malformed or not under the caller's tenant prefix."""
 
 
+class ObjectTooLarge(ValueError):
+    """An object over the size the caller is prepared to read."""
+
+
 @dataclass(frozen=True, slots=True)
 class ObjectInfo:
     size: int
@@ -146,6 +150,27 @@ class ObjectStore:
                 return None
             raise
         return ObjectInfo(size=response["ContentLength"], sha256_b64=response.get("ChecksumSHA256"))
+
+    async def get(self, tenant_id: UUID, key: str, *, max_bytes: int) -> bytes | None:
+        """The object's bytes, or None if it does not exist. Refuses an object larger than
+        `max_bytes` before reading it, so a worker never loads an unbounded body."""
+        checked = _check(tenant_id, key)
+        try:
+            response = await asyncio.to_thread(
+                self._client.get_object, Bucket=self.bucket, Key=checked, ChecksumMode="ENABLED"
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in _NOT_FOUND:
+                return None
+            raise
+        body = response["Body"]
+        try:
+            if response["ContentLength"] > max_bytes:
+                raise ObjectTooLarge(f"object is {response['ContentLength']} bytes")
+            # Reading validates the stored SHA-256 (ChecksumMode) and raises on a mismatch.
+            return await asyncio.to_thread(body.read)
+        finally:
+            body.close()
 
     async def delete(self, tenant_id: UUID, key: str) -> None:
         """Idempotent: deleting a missing object succeeds."""

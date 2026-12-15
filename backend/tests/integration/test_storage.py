@@ -9,7 +9,7 @@ import pytest
 
 from lotse.core import storage
 from lotse.core.ids import new_id
-from lotse.core.storage import ObjectInfo, ObjectStore, object_key
+from lotse.core.storage import KeyOutsideTenant, ObjectInfo, ObjectStore, ObjectTooLarge, object_key
 from lotse.settings import Settings
 
 BODY = b"%PDF-1.7 synthetic test document\n" * 100
@@ -98,3 +98,23 @@ async def test_missing_object_and_idempotent_delete(
     assert (await upload(http, put, BODY, sha)).status_code == 200
     await store.delete(tenant, key)
     assert await store.head(tenant, key) is None
+
+
+async def test_get_reads_an_object_within_its_size_limit_only(
+    store: ObjectStore, http: httpx.AsyncClient
+) -> None:
+    tenant = new_id()
+    key = object_key(tenant, "documents", str(new_id()), "v1")
+    sha = sha256_b64(BODY)
+    put = store.presign_put(
+        tenant, key, content_type="application/pdf", content_length=len(BODY), sha256_b64=sha
+    )
+    assert (await upload(http, put, BODY, sha)).status_code == 200
+
+    assert await store.get(tenant, key, max_bytes=len(BODY)) == BODY
+    with pytest.raises(ObjectTooLarge):
+        await store.get(tenant, key, max_bytes=len(BODY) - 1)
+    missing = object_key(tenant, "documents", str(new_id()), "v1")
+    assert await store.get(tenant, missing, max_bytes=len(BODY)) is None
+    with pytest.raises(KeyOutsideTenant):
+        await store.get(new_id(), key, max_bytes=len(BODY))
