@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 8 of 10 done; behind plan (ended 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 9 of 10 done; behind plan (ended 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,14 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-18 · M1 slice 9 (search check)
+
+- `documents/service.py`: `search(session, principal, query, vector, collection_ids=None, k=30)`, a plain hybrid query to prove "searchable"; the real retrieval module is M2. The 30 nearest chunks by cosine distance and the 30 best full-text matches (`ts_rank_cd`, the question's words joined with OR in the `simple` configuration) are fused by reciprocal rank (k = 60). Each hit carries both ranks, so a test can tell which side found it.
+- Access: only collections the caller may read (`collection_access`, ADR 0006), only `ready` documents, only chunks of the current version. Needs `documents:read`. Question words are reduced to letters and digits before `to_tsquery`, at most 32 of them, so no input reaches the query syntax.
+- The query sets `hnsw.iterative_scan = strict_order` for its transaction. Without it an HNSW scan hands back `ef_search` (40) candidates, and if all of them sit in collections the caller may not read, the caller gets nothing.
+- `backend/tests/pdf.py`: the PDF builder, shared by the parser and ingest tests.
+- Verified, the M1 exit gate's first half: a question about an uploaded PDF returns its chunk first (first on both the vector and the word side), and a 50-page PDF (70 chunks) goes from upload through the real worker to a search hit in about 1 s locally, under the 60 s budget. Isolation tests as `lotse_app`: a member without a grant finds nothing in a restricted collection of 3,000 chunks crowding the index but does find the 3 open ones; a grant or `collections:manage` opens it; another tenant's chunks are never found; a `processing` document and a half-ingested version 2 are not found; words find a chunk the vector misses; the vector alone ranks when no word matches; the collection filter. 8 mutations each fail a test, after two survivors led to a new test and a change to the crowd test (see `docs/what-broke.md`). `make check`: 174 unit tests; 160 integration and isolation tests pass, 1 skipped (the Ollama test). Not verified: the 60 s check with real `nomic-embed-text` embeddings (it uses them when `LOTSE_TEST_OLLAMA_URL` is set) and the ranking quality of real embeddings.
 
 ### 2026-12-15 · M1 slice 8 (ingest handler)
 

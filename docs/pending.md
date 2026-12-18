@@ -44,7 +44,7 @@ Draft slice list. Confirm or reorder before starting; each slice ends with its c
 | ~~6~~ | ~~Parse and chunk~~ | Done 2026-12-14 (see `docs/progress.md`) |
 | ~~7~~ | ~~Embeddings~~ | Done 2026-12-14 (see `docs/progress.md`); the Ollama test has not run yet |
 | ~~8~~ | ~~Ingest handler~~ | Done 2026-12-15 (see `docs/progress.md`) |
-| 9 | Search check: a plain hybrid query (vector and full text) over `chunks` to prove "searchable"; the real retrieval module is M2 | A question about a fixture PDF returns its chunk first; a 50-page PDF is searchable within 60 s locally |
+| ~~9~~ | ~~Search check~~ | Done 2026-12-18 (see `docs/progress.md`); not yet run with real Ollama embeddings |
 | 10 | Deploy pieces: worker Deployment in the chart, S3 bucket and pod access in Terraform, ADR 0007 (job table instead of a broker) | `helm lint`, `terraform validate` and `test`; ADR written |
 
 Notes for later slices:
@@ -64,7 +64,9 @@ Notes for later slices:
 - Embedding model: `nomic-embed-text`, 768 dimensions (ADR 0005). `LOTSE_EMBED_MODEL` and the `chunks.embedding` column change together; `Embeddings` refuses vectors of any other size.
 - The optional Ollama test (`backend/tests/integration/test_ollama.py`) has never run: the build session's network could not download the model. Run it once with Ollama on the host: `ollama pull nomic-embed-text`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 uv run pytest backend/tests/integration/test_ollama.py`. Ollama is not in `compose.yaml` yet; slice 9's 50-page check needs it locally.
 - Slice 10: the chart passes `LOTSE_EMBED_BASE_URL` (and the model) to the worker and the API; the demo node needs an Ollama with the model.
-- Slice 9: the local pgvector is 0.8.7, which has iterative index scans (`hnsw.iterative_scan`). The spec warns that an HNSW scan with a tenant filter can return too few rows for a small tenant; test that with two tenants of very different sizes.
+- pgvector: `compose.yaml`, CI and the chart use the floating tag `pgvector/pgvector:pg16`, which moved from pgvector 0.8.7 to 1.0.0 between two sessions. Search sets `hnsw.iterative_scan` itself, so it works on both, but pin the image (by digest) so local, CI and the demo run the same version.
+- Search (slice 9) and M2 retrieval: an iterative scan stops after `hnsw.max_scan_tuples` (default 20,000) index tuples, so a member who may read only a small part of a very large tenant can still get fewer than k vector hits; the full-text side is exact. Measure in M2 before raising it. With a tenant filter alone the planner chose the btree index and an exact sort for a small tenant next to a large one, so no rows were lost there.
+- M2 retrieval replaces `documents.service.search`; keep its isolation tests (`backend/tests/isolation/test_search.py`) for the new query.
 - Slice 10: the worker Deployment uses the API image with `python -m lotse.worker --log-config backend/logging.json`. Its `terminationGracePeriodSeconds` must exceed the longest handler timeout, or a rollout cuts jobs off (they then rerun after the 5-minute lease). It serves no HTTP, so no HTTP probes.
 - Slice 10: create the files bucket with the name Terraform already computes (`<name>-files-<account>`), give the API and worker pods access to it, and add the object store to `/readyz`.
 

@@ -2,6 +2,12 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-18 · M1 slice 9
+
+**The iterative-scan test passed with the setting removed.** The local image `pgvector/pgvector:pg16` had moved from pgvector 0.8.7 to 1.0.0 when the container was rebuilt, and 1.0 scans iteratively by default. Found because a mutation removing `SET LOCAL hnsw.iterative_scan` survived; `EXPLAIN ANALYZE` showed the same HNSW plan returning 3 rows by default and 0 with the setting `off`. Fix: the test starts its transaction with the setting `off` (0.8's default), so it shows that `search` turns the scan on itself. The floating image tag is noted in `docs/pending.md`.
+
+**A ranking test did not need the vector side.** Dropping the vector term from the rank fusion left every test green, because each test's question also matched by words. Fix: a test where no word matches and the vector alone must rank.
+
 ## 2026-12-15 · M1 slice 8
 
 **A late job could make an old version current.** `finish_ingest` checked only that the document was still `processing`. If version 2 were registered while version 1 was being ingested, version 1's job would set the document `ready` at version 1, and version 2's job would then skip it for good. Found because a mutation removing a redundant `current_version` check survived. Fix: finishing leaves the document alone when a newer version exists, and a test registers version 2 mid-ingest.
