@@ -26,7 +26,7 @@ from lotse.core.auth import ROLE_PERMISSIONS, Principal
 from lotse.core.ids import new_id
 from lotse.core.jobs import Job, JobContext, JobQueue
 from lotse.core.storage import ObjectStore
-from lotse.llm.client import TransientProviderError
+from lotse.llm.client import OpenAICompatibleClient, TransientProviderError
 from lotse.llm.embeddings import Embeddings
 from lotse.llm.fake import FakeEmbeddingClient
 from lotse.modules.documents import service
@@ -39,6 +39,7 @@ from lotse.settings import Settings
 from lotse.worker import Worker, handlers_for
 
 from ..conftest import World
+from ..pdf import make_pdf
 
 SECTIONS = 40  # one chunk each: two batches of 32 and 8
 MARKDOWN = "\n\n".join(
@@ -708,3 +709,111 @@ async def test_the_worker_registers_the_ingest_handler(settings: Settings) -> No
     async with handlers_for(settings) as handlers:
         assert set(handlers) == {pipeline.INGEST_JOB}
         assert handlers[pipeline.INGEST_JOB].timeout == pipeline.INGEST_TIMEOUT
+
+
+# Searchable (M1 slice 9): a PDF goes in through the upload flow and the worker, and a
+# question about it finds the right chunk first. The fake embedder stands in for the model.
+
+TOPICS = [
+    ("Annual leave", "Staff accrue two days of annual leave per month of service."),
+    ("Parental leave", "Parents may take up to twelve months of parental leave."),
+    ("Expenses", "Travel expenses are reimbursed within thirty days of a claim."),
+    ("Remote work", "Employees may work remotely three days a week after probation."),
+    ("Equipment", "Each employee receives a laptop and a monitor on the first day."),
+    ("Security", "Badges must be worn visibly inside the office at all times."),
+]
+
+
+def policy_pdf(pages: int) -> bytes:
+    """One topic per page, cycling, with filler lines so pages are of realistic length."""
+    filler = "This paragraph repeats general guidance that applies to every policy page."
+    return make_pdf(
+        [
+            [f"{TOPICS[i % len(TOPICS)][0]} (page {i + 1})", TOPICS[i % len(TOPICS)][1]]
+            + [f"{filler} Line {n}." for n in range(30)]
+            for i in range(pages)
+        ]
+    )
+
+
+@pytest.fixture
+async def embedder() -> AsyncIterator[Embeddings]:
+    """The fake embedder, or the real model when LOTSE_TEST_OLLAMA_URL is set (see
+    test_ollama.py): then the 60-second check measures what a deployment would do."""
+    url = os.environ.get("LOTSE_TEST_OLLAMA_URL")
+    if not url:
+        yield embeddings(FakeEmbeddingClient())
+        return
+    async with OpenAICompatibleClient(url, timeout=120) as client:
+        yield Embeddings(
+            client,
+            model="nomic-embed-text",
+            document_prefix="search_document: ",
+            query_prefix="search_query: ",
+        )
+
+
+async def ask(
+    embedder: Embeddings,
+    sessions: async_sessionmaker[AsyncSession],
+    uploads: Uploads,
+    question: str,
+) -> list[service.SearchHit]:
+    vector = await embedder.query(question)
+    async with uploads.session() as session:
+        return await service.search(session, uploads.alice, question, vector)
+
+
+async def test_a_question_about_an_uploaded_pdf_finds_its_chunk_first(
+    uploads: Uploads,
+    queue: JobQueue,
+    sessions: async_sessionmaker[AsyncSession],
+    objects: ObjectStore,
+    embedder: Embeddings,
+) -> None:
+    await uploads.upload(policy_pdf(len(TOPICS)), "application/pdf")
+    await pipeline.ingest(
+        JobContext(await claim(queue), sessions), objects, embedder, parse_and_chunk
+    )
+    hits = await ask(
+        embedder, sessions, uploads, "How many months of parental leave can parents take?"
+    )
+    assert "twelve months of parental leave" in hits[0].content
+    assert hits[0].title == "Policy"
+    assert hits[0].dense_rank == 1
+    assert hits[0].sparse_rank == 1
+
+
+async def test_a_50_page_pdf_is_searchable_within_60_seconds(
+    uploads: Uploads,
+    queue: JobQueue,
+    sessions: async_sessionmaker[AsyncSession],
+    objects: ObjectStore,
+    admin: asyncpg.Connection,
+    embedder: Embeddings,
+) -> None:
+    started = asyncio.get_running_loop().time()
+    document_id = await uploads.upload(policy_pdf(50), "application/pdf")
+    stop = asyncio.Event()
+    worker = Worker(
+        queue,
+        sessions,
+        {pipeline.INGEST_JOB: pipeline.handler(objects, embedder)},
+        poll_interval=0.05,
+    )
+    running = asyncio.create_task(worker.run(stop))
+
+    async def ready() -> bool:
+        return (await document(admin, document_id))["status"] == "ready"
+
+    await wait_until(ready)
+    stop.set()
+    await asyncio.wait_for(running, timeout=10)
+    hits = await ask(embedder, sessions, uploads, "Where must badges be worn?")
+    elapsed = asyncio.get_running_loop().time() - started
+
+    assert "Badges must be worn visibly" in hits[0].content
+    assert len(await chunks(admin, document_id)) >= 50
+    # Upload, worker, parse, chunk, embed, store and search. With the fake embedder this
+    # bounds everything but the model; with LOTSE_TEST_OLLAMA_URL it is the real check.
+    assert elapsed < 60
