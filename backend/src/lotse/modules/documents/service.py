@@ -13,6 +13,7 @@ store holds before it enqueues ingestion in the same transaction.
 
 import base64
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -454,3 +455,116 @@ async def fail_ingest(session: AsyncSession, document_id: UUID, reason: str) -> 
 
 def _vector(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
+
+
+# Search (spec section 10, hybrid retrieval). M1 proves documents are searchable; the M2
+# retrieval module builds on this query and adds rewriting, reranking and citations.
+
+SEARCH_K = 30
+RRF_K = 60
+_MAX_TERMS = 32
+
+# One query: the caller's readable collections (collection_access, ADR 0006), the nearest
+# chunks by cosine distance and the best full-text matches, fused by reciprocal rank. Only
+# chunks of a document's current version count, and only once the document is ready:
+# chunks of a version still being ingested sit next to them (pipeline.py).
+_SEARCH = text(
+    """
+    WITH readable AS MATERIALIZED (
+      SELECT c.id FROM collections c
+      WHERE collection_access(c.visibility, c.id, :user, :manage, false)
+        AND (CAST(:collections AS uuid[]) IS NULL OR c.id = ANY(CAST(:collections AS uuid[])))
+    ),
+    nearest AS (
+      SELECT ch.id, ch.embedding <=> CAST(CAST(:vector AS text) AS vector) AS distance
+      FROM chunks ch
+      JOIN documents d ON d.id = ch.document_id
+       AND d.status = 'ready' AND d.current_version = ch.version
+      WHERE ch.collection_id IN (SELECT id FROM readable)
+      ORDER BY distance
+      LIMIT :k
+    ),
+    dense AS (
+      SELECT id, row_number() OVER (ORDER BY distance, id) AS rnk FROM nearest
+    ),
+    sparse AS (
+      SELECT ch.id,
+             row_number() OVER (ORDER BY ts_rank_cd(ch.tsv, q) DESC, ch.id) AS rnk
+      FROM chunks ch
+      JOIN documents d ON d.id = ch.document_id
+       AND d.status = 'ready' AND d.current_version = ch.version,
+           to_tsquery('simple', :terms) AS q
+      WHERE ch.tsv @@ q AND ch.collection_id IN (SELECT id FROM readable)
+      ORDER BY ts_rank_cd(ch.tsv, q) DESC, ch.id
+      LIMIT :k
+    )
+    SELECT ch.id, ch.document_id, d.title, ch.heading_path, ch.content,
+           COALESCE(1.0 / (:rrf + dense.rnk), 0) + COALESCE(1.0 / (:rrf + sparse.rnk), 0)
+             AS score,
+           dense.rnk AS dense_rank, sparse.rnk AS sparse_rank
+    FROM dense FULL OUTER JOIN sparse USING (id)
+    JOIN chunks ch USING (id)
+    JOIN documents d ON d.id = ch.document_id
+    ORDER BY score DESC, ch.id
+    LIMIT :k
+    """
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SearchHit:
+    chunk_id: UUID
+    document_id: UUID
+    title: str
+    heading_path: str
+    content: str
+    score: float
+    dense_rank: int | None
+    sparse_rank: int | None
+
+
+def search_terms(query: str) -> str | None:
+    """'Vacation days, 2026?' -> 'vacation | days | 2026'. OR keeps recall, ranking keeps
+    precision. Terms are letters and digits only, so user text cannot inject operators."""
+    terms = dict.fromkeys(re.findall(r"[^\W_]+", query.lower()))
+    return " | ".join(list(terms)[:_MAX_TERMS]) or None
+
+
+async def search(
+    session: AsyncSession,
+    principal: Principal,
+    query: str,
+    vector: Sequence[float],
+    *,
+    collection_ids: Sequence[UUID] | None = None,
+    k: int = SEARCH_K,
+) -> list[SearchHit]:
+    """The best chunks for a question, from collections the caller may read."""
+    principal.require("documents:read")
+    # An approximate index with a filter can run out of candidates before it finds k rows
+    # the caller may read (a small tenant next to a large one). Iterative scans keep going.
+    await session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
+    rows = await session.execute(
+        _SEARCH,
+        {
+            **_access(principal),
+            "collections": None if collection_ids is None else list(collection_ids),
+            "vector": _vector(vector),
+            "terms": search_terms(query),
+            "k": k,
+            "rrf": RRF_K,
+        },
+    )
+    return [
+        SearchHit(
+            r.id,
+            r.document_id,
+            r.title,
+            r.heading_path,
+            r.content,
+            float(r.score),
+            r.dense_rank,
+            r.sparse_rank,
+        )
+        for r in rows
+    ]

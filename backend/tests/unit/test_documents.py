@@ -85,3 +85,31 @@ async def test_listing_needs_documents_read() -> None:
     nobody = Principal(new_id(), new_id(), "custom", frozenset())
     with pytest.raises(Forbidden):
         await service.list_collections(cast(AsyncSession, None), nobody, limit=10, cursor=None)
+
+
+async def test_search_needs_documents_read_before_anything_is_touched() -> None:
+    nobody = Principal(new_id(), new_id(), "custom", frozenset())
+    with pytest.raises(Forbidden):
+        await service.search(cast(AsyncSession, None), nobody, "leave", [0.1] * 768)
+
+
+@pytest.mark.parametrize(
+    ("query", "terms"),
+    [
+        ("Vacation days, 2026?", "vacation | days | 2026"),
+        ("leave LEAVE leave", "leave"),
+        ("a & !b | c:* <-> (d)", "a | b | c | d"),
+        ("snake_case o'neil", "snake | case | o | neil"),
+        ("Überstunden à 25 %", "überstunden | à | 25"),
+        ("?!", None),
+        ("", None),
+    ],
+)
+def test_search_terms_are_plain_words_joined_by_or(query: str, terms: str | None) -> None:
+    assert service.search_terms(query) == terms
+
+
+def test_search_terms_are_capped() -> None:
+    terms = service.search_terms(" ".join(f"w{i}" for i in range(100)))
+    assert terms is not None
+    assert terms.count("|") == 31
