@@ -2,6 +2,14 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-20 · M1 slice 10
+
+**`prevent_destroy` breaks a plain `terraform destroy`.** The project allows destroying `envs/demo` after a session, and the files bucket must survive it. Terraform refuses the whole plan when it would destroy a protected resource, and `terraform test` ignores the flag, so the tests could not show it. Fix: the runbook destroys every other module and resource by target.
+
+**The worker container could not claim jobs locally.** The local `lotse` database had never been migrated in this container (the tests use `lotse_test`), so `claim_job` did not exist. Fix: `make migrate`. No code change.
+
+**Assertions on IAM documents failed on types.** `resources` and condition `values` are sets, and a set never equals a list literal. Fix: compare with `toset(...)`.
+
 ## 2026-12-18 · M1 slice 9
 
 **The iterative-scan test passed with the setting removed.** The local image `pgvector/pgvector:pg16` had moved from pgvector 0.8.7 to 1.0.0 when the container was rebuilt, and 1.0 scans iteratively by default. Found because a mutation removing `SET LOCAL hnsw.iterative_scan` survived; `EXPLAIN ANALYZE` showed the same HNSW plan returning 3 rows by default and 0 with the setting `off`. Fix: the test starts its transaction with the setting `off` (0.8's default), so it shows that `search` turns the scan on itself. The floating image tag is noted in `docs/pending.md`.

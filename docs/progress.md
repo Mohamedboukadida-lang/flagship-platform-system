@@ -7,7 +7,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | Milestone | Dates | Status | Exit gate |
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
-| M1 Documents and ingestion | 30 Nov to 13 Dec | Slices 1 to 9 of 10 done; behind plan (ended 13 Dec) | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
+| M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
@@ -19,6 +19,17 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-20 · M1 slice 10 (deploy pieces)
+
+- ADR 0007: background jobs live in a Postgres table, not a broker (written after the fact for slices 3 and 4). ADR 0008: how pods reach S3. Owner decisions: the API and worker pods use the instance role, every other pod is kept from the metadata endpoint; Ollama on the demo waits.
+- Terraform `modules/storage`: the files bucket, private (public access blocked, ACLs off), versioned with old versions kept 30 days, SSE-S3, TLS only, `prevent_destroy`. The node's metadata hop limit goes to 2; the instance role may get, put and delete under `tenants/` in that bucket and list it, nothing else in S3. First boot adds a NetworkPolicy to `kube-system` and `cert-manager` that blocks `169.254.169.254`. New output `files_bucket`.
+- Chart: a worker Deployment (the API image running `python -m lotse.worker`, rolling update, a 1,260 s grace period above the 20-minute ingest timeout, no HTTP probes, read-only root filesystem, 1 GiB memory limit, concurrency 2), `embeddings.baseUrl` and `embeddings.model` values, and a NetworkPolicy blocking the metadata endpoint for every pod in the namespace except the API and worker. The database settings are one helper shared by the API and the worker; the API renders as before.
+- CI image job: the worker starts, and the parser child answers with an empty environment.
+- Runbook: post-deploy checks that only the API and worker reach the role, and a targeted destroy that keeps the bucket.
+- Verified: `terraform fmt`, `validate` on both roots, and `terraform test`, 5 runs, 2 of them new: the bucket's settings, the hop limit, IMDSv2, the role's S3 scope. 5 mutations each fail a test (hop limit 1, bucket-wide object access, an S3 action in another statement, versioning suspended, one public access setting off). checkov: 145 passed, 0 failed. `helm lint`; the render validates against the Kubernetes 1.33 schemas (kubeconform, strict, 17 objects), as do the two first-boot policies. The image built locally runs the new CI checks, which fail when the parser module is missing. The worker container, run like the chart runs it (read-only, no capabilities) against the local stack: starts, waits for jobs, exits 0 on SIGTERM. actionlint passes. `make check` and `make test-int` unchanged (no application code changed).
+- Not verified: anything on AWS or a cluster. Network policy enforcement, the hop limit, the role reaching S3 and the worker's memory are checked only after the first apply (`docs/runbooks/demo-deploy.md`).
+- M1 is code complete: both halves of the exit gate pass locally (a 50-page PDF searchable in about 1 s with the fake embedder, and the SIGKILL test from slice 8).
 
 ### 2026-12-18 · M1 slice 9 (search check)
 

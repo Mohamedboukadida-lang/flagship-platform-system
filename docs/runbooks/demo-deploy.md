@@ -88,6 +88,18 @@ deploy/smoke.sh "https://<demo_host>"
 
 The M0 exit gate is met when this prints that a user logged in and got their tenant (run it with `SMOKE_PASSWORD` set).
 
+After the first deploy, check that only the API and worker reach the instance role (ADR 0008), from a Session Manager shell on the node (`sudo -i`, then `export KUBECONFIG=/etc/rancher/k3s/k3s.yaml`):
+
+```bash
+kubectl -n lotse exec deploy/lotse-worker -- python -c "import boto3, os; boto3.client('s3').head_bucket(Bucket=os.environ['LOTSE_S3_BUCKET']); print('worker reaches the bucket')"
+```
+
+```bash
+kubectl -n lotse run imds-check --rm -i --restart=Never --image=curlimages/curl -- curl -sS -m 3 -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60"
+```
+
+The first prints its line. The second must time out; if it returns a token, network policies are not enforced and every pod can use the instance role. Run it with `-n kube-system` as well.
+
 ## Stop and start
 
 ```bash
@@ -102,11 +114,13 @@ The address, the disk and the cluster state survive. Pods restart from images ca
 
 ## Tear down
 
+The files bucket carries `prevent_destroy`, so a plain `destroy` refuses to run. Destroy everything else:
+
 ```bash
-terraform -chdir=deploy/terraform/envs/demo destroy
+terraform -chdir=deploy/terraform/envs/demo destroy -target=module.node -target=module.github_oidc -target=module.registry -target=module.secrets -target=module.network -target=aws_route53_record.demo -target=aws_budgets_budget.monthly
 ```
 
-This deletes the node and its database. ECR repositories that still hold images block the destroy; empty them first. Never destroy `bootstrap`.
+This deletes the node and its database; tenant files stay in the bucket, and the next `apply` uses it again. ECR repositories that still hold images block the destroy; empty them first. Never destroy `bootstrap`.
 
 ## Known limits
 
