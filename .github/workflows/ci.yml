@@ -89,6 +89,12 @@ jobs:
           docker run --rm lotse-api:ci python -c "import lotse.main"
           docker run --rm lotse-api:ci alembic -c backend/alembic.ini heads
           test "$(docker run --rm lotse-api:ci id -u)" = "10001"
+      - name: The worker starts, and the parser child works with an empty environment
+        run: |
+          docker run --rm lotse-api:ci python -m lotse.worker --help > /dev/null
+          printf 'Title\n\nSome text.\n' \
+            | docker run --rm -i --entrypoint env lotse-api:ci -i /app/.venv/bin/python -m lotse.modules.ingestion.runner text/plain \
+            | grep -q '"chunks"'
 
   infra:
     name: Terraform and Helm static checks
