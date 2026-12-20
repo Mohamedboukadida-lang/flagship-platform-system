@@ -1,0 +1,55 @@
+{{- if .Values.worker.enabled }}
+{{- $name := include "lotse.name" . -}}
+# The job worker: the API image with another command. It claims jobs from Postgres (ADR 0007)
+# and serves no HTTP, so it has no Service and no HTTP probes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-worker
+  labels: {{- include "lotse.labels" (dict "ctx" . "component" "worker") | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  # The new pod starts before the old one stops; jobs are claimed one at a time, so two
+  # workers side by side are safe.
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: {{- include "lotse.selector" (dict "ctx" . "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "lotse.labels" (dict "ctx" . "component" "worker") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      # SIGTERM stops claiming and lets running jobs finish. Longer than the longest job
+      # timeout, or a rollout cuts jobs off (they then rerun once their 5-minute lease ends).
+      terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "lotse.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "lotse.worker", "--log-config", "backend/logging.json"]
+          envFrom:
+            - configMapRef: { name: {{ $name }}-config }
+          env:
+            - name: LOTSE_WORKER_CONCURRENCY
+              value: {{ .Values.worker.concurrency | quote }}
+            {{- include "lotse.appDbEnv" . | nindent 12 }}
+          securityContext:
+            {{- include "lotse.containerSecurity" . | nindent 12 }}
+            readOnlyRootFilesystem: true
+          # Per running job: the file (up to 25 MB), its chunks, and a parser process capped at
+          # 2 GiB of address space. Size the limit for `concurrency` of those.
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+{{- end }}

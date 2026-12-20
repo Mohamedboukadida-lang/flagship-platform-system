@@ -1,5 +1,4 @@
 {{- $name := include "lotse.name" . -}}
-{{- $db := include "lotse.dbHost" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,14 +34,7 @@ spec:
           ports: [{ containerPort: 8000, name: http }]
           envFrom:
             - configMapRef: { name: {{ $name }}-config }
-          env:
-            {{- include "lotse.secretEnv" (dict "ctx" . "key" "LOTSE_APP_DB_PASSWORD") | nindent 12 }}
-            {{- include "lotse.secretEnv" (dict "ctx" . "key" "LOTSE_PLATFORM_DB_PASSWORD") | nindent 12 }}
-            # $(VAR) is expanded by Kubernetes from the entries above.
-            - name: LOTSE_DATABASE_URL
-              value: postgresql+asyncpg://lotse_app:$(LOTSE_APP_DB_PASSWORD)@{{ $db }}:5432/lotse
-            - name: LOTSE_PLATFORM_DATABASE_URL
-              value: postgresql://lotse_platform:$(LOTSE_PLATFORM_DB_PASSWORD)@{{ $db }}:5432/lotse
+          env: {{- include "lotse.appDbEnv" . | nindent 12 }}
           securityContext:
             {{- include "lotse.containerSecurity" . | nindent 12 }}
             readOnlyRootFilesystem: true

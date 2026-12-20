@@ -25,6 +25,30 @@ api:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 512Mi }
 
+# The job worker (python -m lotse.worker): same image as the API.
+worker:
+  enabled: true
+  replicas: 1
+  # Jobs one worker process runs at a time.
+  concurrency: 2
+  # Above the longest job timeout (ingest: 20 minutes) plus a margin.
+  terminationGracePeriodSeconds: 1260
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+# OpenAI-compatible embeddings endpoint for ingestion (ADR 0005), e.g. an Ollama at
+# http://ollama:11434/v1. Empty: the application default (localhost), which has nothing in the
+# cluster, so ingest jobs fail and retry until an endpoint is set.
+embeddings:
+  baseUrl: ""
+  model: nomic-embed-text
+
+# Let only the API and worker pods reach the instance metadata endpoint (ADR 0008). Needs a
+# network policy controller (k3s ships one); harmless where pods get no instance role.
+instanceMetadata:
+  restrict: true
+
 # Database migrations: a hook that runs after the first install and before every upgrade.
 migrate:
   enabled: true

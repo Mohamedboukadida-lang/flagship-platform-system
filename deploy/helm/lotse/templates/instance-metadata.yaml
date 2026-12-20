@@ -1,0 +1,24 @@
+{{- if .Values.instanceMetadata.restrict }}
+# On the demo node the API and worker reach S3 through the instance role, which pods get from
+# the instance metadata endpoint (ADR 0008). Every other pod in this namespace, including pods
+# without labels, may reach anything except that endpoint. The node's first boot adds the same
+# policy to kube-system and cert-manager.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "lotse.name" . }}-deny-instance-metadata
+  labels: {{- include "lotse.labels" (dict "ctx" . "component" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: NotIn
+        values: [api, worker]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [169.254.169.254/32]
+{{- end }}

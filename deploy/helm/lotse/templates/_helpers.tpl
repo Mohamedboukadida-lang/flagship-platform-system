@@ -52,3 +52,16 @@ allowPrivilegeEscalation: false
 capabilities:
   drop: ["ALL"]
 {{- end -}}
+
+
+{{/* Database URLs for the runtime roles (API and worker): call with the root context. */}}
+{{- define "lotse.appDbEnv" -}}
+{{- $db := include "lotse.dbHost" . -}}
+{{ include "lotse.secretEnv" (dict "ctx" . "key" "LOTSE_APP_DB_PASSWORD") }}
+{{ include "lotse.secretEnv" (dict "ctx" . "key" "LOTSE_PLATFORM_DB_PASSWORD") }}
+# $(VAR) is expanded by Kubernetes from the entries above.
+- name: LOTSE_DATABASE_URL
+  value: postgresql+asyncpg://lotse_app:$(LOTSE_APP_DB_PASSWORD)@{{ $db }}:5432/lotse
+- name: LOTSE_PLATFORM_DATABASE_URL
+  value: postgresql://lotse_platform:$(LOTSE_PLATFORM_DB_PASSWORD)@{{ $db }}:5432/lotse
+{{- end -}}
