@@ -29,8 +29,8 @@ The node has no SSH and no inbound port besides 80 and 443.
 - The spec's trust policy matched a branch ref, but a job that names an environment presents `repo:<owner>/<repo>:environment:<name>`. The role trusts that subject; restricting the environment to `main` is a repository setting.
 - The deploy role runs a fixed document with two validated parameters instead of `AWS-RunShellScript`, which would let it run anything as root.
 - The release script syncs the secret itself. External Secrets Operator can replace that later; it is one more operator on a 4 GiB node.
-- The instance metadata hop limit is 1, so pods cannot use the instance role. Pods need no AWS access in M0. This changes when uploads to S3 arrive (M1).
-- The object store, the KMS key and the backup bucket are not created yet. They join with the milestones that use them.
+- The instance metadata hop limit was 1 in M0, so pods could not use the instance role. Since M1 slice 10 it is 2, and network policies decide which pods may use it (ADR 0008).
+- The files bucket arrived with M1 slice 10 (ADR 0008). The KMS key and the backup bucket join with the milestones that use them.
 
 ## Path to EKS
 

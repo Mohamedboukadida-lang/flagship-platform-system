@@ -28,3 +28,8 @@ output "secret_name" {
 output "public_ip" {
   value = module.node.public_ip
 }
+
+output "files_bucket" {
+  description = "Tenant files; the release passes it to the chart"
+  value       = module.storage.files_bucket
+}

@@ -55,6 +55,10 @@ variable "files_bucket" {
   type        = string
 }
 
+variable "files_bucket_arn" {
+  type = string
+}
+
 data "aws_ssm_parameter" "ubuntu" {
   name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 }
@@ -114,6 +118,23 @@ data "aws_iam_policy_document" "node" {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [var.secret_arn]
   }
+
+  # Used by the API and worker pods (ADR 0008). Wildcard, justified: object keys are
+  # tenants/<tenant id>/..., and tenants are created at run time. The application checks the
+  # tenant prefix on every call; this keeps the role inside the bucket's tenant area.
+  statement {
+    sid       = "TenantFiles"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${var.files_bucket_arn}/tenants/*"]
+  }
+
+  # Without ListBucket a missing object answers 403 instead of 404, and the application
+  # cannot tell "not uploaded yet" from "no access". Listing names reveals no content.
+  statement {
+    sid       = "TenantFilesList"
+    actions   = ["s3:ListBucket"]
+    resources = [var.files_bucket_arn]
+  }
 }
 
 resource "aws_iam_role_policy" "node" {
@@ -139,11 +160,12 @@ resource "aws_instance" "node" {
   iam_instance_profile   = aws_iam_instance_profile.node.name
   ebs_optimized          = true
 
-  # IMDSv2 only. Hop limit 1 keeps the instance role out of reach of pods.
+  # IMDSv2 only. Hop limit 2 lets pods reach the instance role (one hop for the pod network);
+  # network policies allow that only for the API and worker pods (ADR 0008).
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 1
+    http_put_response_hop_limit = 2
   }
 
   root_block_device {

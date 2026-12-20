@@ -28,6 +28,28 @@ spec:
       enabled: true
 YAML
 
+# Pods may not reach the instance metadata endpoint, and with it the instance role (ADR 0008).
+# The chart allows it for the API and worker only; these cover the system namespaces. A pod
+# in any other namespace is not covered: give each new namespace the same policy.
+for ns in kube-system cert-manager; do
+  cat > /var/lib/rancher/k3s/server/manifests/deny-instance-metadata-$ns.yaml <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-instance-metadata
+  namespace: $ns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [169.254.169.254/32]
+YAML
+done
+
 # Applied by the release script once cert-manager's CRDs exist.
 mkdir -p /opt/lotse
 cat > /opt/lotse/cluster-issuer.yaml <<'YAML'

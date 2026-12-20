@@ -40,6 +40,10 @@ run "defaults" {
     condition     = output.release_document == "lotse-demo-release"
     error_message = "The release document name is part of the deploy contract."
   }
+  assert {
+    condition     = output.files_bucket == "lotse-demo-files-000000000000"
+    error_message = "The files bucket name must hold the account id (the release passes it to the chart)."
+  }
 }
 
 run "own_domain" {
@@ -70,5 +74,95 @@ run "existing_oidc_provider_is_reused" {
   assert {
     condition     = module.github_oidc.oidc_provider_arn == var.existing_github_oidc_provider_arn
     error_message = "An existing provider must be reused, not created a second time."
+  }
+}
+
+run "files_bucket_is_private_versioned_and_encrypted" {
+  command = apply
+
+  module {
+    source = "../../modules/storage"
+  }
+
+  variables {
+    name       = "lotse-demo"
+    account_id = "000000000000"
+  }
+
+  assert {
+    condition = alltrue([
+      aws_s3_bucket_public_access_block.files.block_public_acls,
+      aws_s3_bucket_public_access_block.files.block_public_policy,
+      aws_s3_bucket_public_access_block.files.ignore_public_acls,
+      aws_s3_bucket_public_access_block.files.restrict_public_buckets,
+    ])
+    error_message = "Every public access block setting must be on."
+  }
+  assert {
+    condition     = one(aws_s3_bucket_ownership_controls.files.rule).object_ownership == "BucketOwnerEnforced"
+    error_message = "ACLs must be disabled."
+  }
+  assert {
+    condition     = one(aws_s3_bucket_versioning.files.versioning_configuration).status == "Enabled"
+    error_message = "Versioning keeps deleted files restorable."
+  }
+  assert {
+    condition     = one(one(aws_s3_bucket_server_side_encryption_configuration.files.rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256"
+    error_message = "Files must be encrypted at rest."
+  }
+  assert {
+    condition     = aws_s3_bucket_lifecycle_configuration.files.rule[0].noncurrent_version_expiration[0].noncurrent_days == 30
+    error_message = "Old versions expire after 30 days by default."
+  }
+  assert {
+    condition     = toset(one(data.aws_iam_policy_document.tls_only.statement[0].condition).values) == toset(["false"])
+    error_message = "The bucket policy must refuse requests without TLS."
+  }
+}
+
+run "node_gives_pods_the_files_bucket_and_nothing_wider" {
+  command = apply
+
+  module {
+    source = "../../modules/node"
+  }
+
+  variables {
+    name                = "lotse-demo"
+    region              = "eu-central-1"
+    subnet_id           = "subnet-00000000"
+    security_group_id   = "sg-00000000"
+    instance_type       = "t3.medium"
+    root_volume_gb      = 30
+    domain_name         = ""
+    k3s_channel         = "stable"
+    registry            = "000000000000.dkr.ecr.eu-central-1.amazonaws.com"
+    ecr_repository_arns = ["arn:aws:ecr:eu-central-1:000000000000:repository/lotse-api"]
+    secret_arn          = "arn:aws:secretsmanager:eu-central-1:000000000000:secret:lotse-demo-app"
+    secret_name         = "lotse-demo-app"
+    files_bucket        = "lotse-demo-files-000000000000"
+    files_bucket_arn    = "arn:aws:s3:::lotse-demo-files-000000000000"
+  }
+
+  assert {
+    condition     = aws_instance.node.metadata_options[0].http_put_response_hop_limit == 2
+    error_message = "Pods are one hop away: the API and worker reach the instance role only with a hop limit of 2."
+  }
+  assert {
+    condition     = aws_instance.node.metadata_options[0].http_tokens == "required"
+    error_message = "IMDSv2 only."
+  }
+  assert {
+    condition = toset(flatten([
+      for s in data.aws_iam_policy_document.node.statement : s.resources if s.sid == "TenantFiles"
+    ])) == toset(["arn:aws:s3:::lotse-demo-files-000000000000/tenants/*"])
+    error_message = "Object access must stay under tenants/ in the files bucket."
+  }
+  assert {
+    condition = length([
+      for s in data.aws_iam_policy_document.node.statement : s
+      if anytrue([for a in s.actions : startswith(a, "s3:")]) && !contains(["TenantFiles", "TenantFilesList"], s.sid)
+    ]) == 0
+    error_message = "No other statement may grant S3 actions."
   }
 }
