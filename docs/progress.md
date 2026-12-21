@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 and 2 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 3 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,14 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-21 · M2 slice 3 (gateway)
+
+- Owner decision: Ollama backs every tier. Defaults `qwen2.5:3b` for `local` and `cheap`, `qwen2.5:7b` for `strong`, `llama3.1:8b` for `judge` (another family than the answering model). ADR 0009.
+- Settings: `LOTSE_LLM_PROVIDERS` (OpenAI-compatible endpoints) and `LOTSE_LLM_TIERS` (per tier, an ordered list of provider, model and prices per million tokens), `LOTSE_LLM_PRICES_AS_OF`. Loading fails when a tier has no model or names an unknown provider.
+- `llm/gateway.py`: `Gateway.complete(CallContext, LLMRequest)` walks the tier's targets: skip a provider whose breaker is open, retry transient errors, fall back to the next target, raise permanent errors at once, and `TransientProviderError` when nothing answered. `llm/retry.py`: 3 attempts, 0.5 s doubling to at most 4 s with jitter, `Retry-After` honoured up to 4 s and beyond that a hand-over to the fallback. `llm/breaker.py`: per provider, opens after 5 consecutive failures, one trial after 30 s.
+- `llm/ledger.py`: `SqlLedger` writes one `llm_calls` row per answered call in its own tenant transaction: purpose, tier, model, tokens, cost (`llm/tiers.py`, rounded half up to a millionth of a dollar), latency, prompt hash, trace id. `FakeLedger` for tests.
+- Verified: 47 unit tests, one or more per rule (prices and rounding, settings validation, backoff and cap, jitter bounds, `Retry-After` below, at and above the cap, breaker open, half-open single trial, reopen, release, fallback, no fallback on permanent errors, cancellation freeing the trial, request validation, logs without content). 3 integration tests against Postgres: one row with tokens, cost and the trace id of the current span; a job call without a user that fell back; no row when nothing answered. 21 mutations each fail a test. `make check`: 247 unit tests. Not verified: a real chat model behind the gateway.
 
 ### 2026-12-21 · M2 slice 2 (chat model client)
 

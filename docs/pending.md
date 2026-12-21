@@ -83,7 +83,7 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 | --- | --- | --- |
 | ~~1~~ | ~~Chat schema~~ | Done 2026-12-21 (see `docs/progress.md`) |
 | ~~2~~ | ~~Chat model client~~ | Done 2026-12-21 (see `docs/progress.md`); not yet run against a real chat model |
-| 3 | Gateway: logical tiers mapped to models in settings (prices with an as-of date), retries with backoff and `Retry-After`, a circuit breaker per provider, fallback, one `llm_calls` row per call. ADR: one gateway, logical tiers | Unit tests per rule; an integration test writes one ledger row with tokens and cost |
+| ~~3~~ | ~~Gateway~~ | Done 2026-12-21 (see `docs/progress.md`, ADR 0009); not yet run against a real chat model |
 | 4 | Versioned prompts: `prompts/<module>/<name>/vN.md`, loaded with a content hash | Unit tests: the hash follows the content; a missing prompt fails at startup |
 | 5 | `modules/rag` retrieval: the slice 9 search moves here (its isolation tests stay), modes keyword, vector and hybrid, query rewrite from the last 4 turns on the cheap tier, raw question on failure | Isolation tests green after the move; unit tests for the rewrite and its fallback |
 | 6 | Reranker on CPU, fused order when it fails; abstention threshold | Unit tests with a fake reranker; one check with the real model |
@@ -94,7 +94,6 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 
 Owner decisions needed before the slice that uses them:
 
-- Slice 3: which models back `cheap`, `strong` and `judge` (`local` is a small Ollama model). Any OpenAI-compatible endpoint works with the slice 2 client; the spec asks for hosted models in an EU region.
 - Slice 6: the reranker model and library. Hugging Face is not reachable from the build session, so the model would be fetched on the owner's machine or in the image build.
 - Slice 9: the baseline needs real models. The build session cannot download Ollama models, so it runs on the owner's machine or against a hosted endpoint.
 
@@ -105,7 +104,9 @@ Notes:
 - `llm_calls` is insert-only for the application role, like the spec's audit log.
 - The chat client has no streaming: answers are validated JSON before display (spec section 10). Add `stream` only if the line-based format becomes necessary.
 - The chat client was never run against a real model. Once with Ollama: `ollama pull qwen2.5:3b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:3b uv run pytest backend/tests/integration/test_ollama.py`. Whether an endpoint enforces `response_format` with a JSON schema varies; slice 7 validates the text either way.
-- `TransientProviderError.retry_after` carries the endpoint's `Retry-After` in seconds; the gateway (slice 3) decides how long to wait and caps it.
+- Every tier runs on Ollama (ADR 0009), so a tier has no real fallback: all targets share one provider and one breaker. Add a second provider to a tier's list to get one.
+- The gateway is not wired into the API or the worker yet: building the clients from settings and closing them on shutdown comes with its first caller (slice 5 or 8). The gateway sets no span attributes yet; the ledger row carries the trace id.
+- Embeddings do not go through the gateway and write no ledger row. Spec section 9 lists an `embed` tier in the ledger; decide in M7 (budgets) whether embedding calls are accounted.
 
 ## Repo housekeeping (repository settings, owner only)
 

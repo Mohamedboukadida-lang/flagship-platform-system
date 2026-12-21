@@ -2,6 +2,12 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-21 · M2 slice 3
+
+**The worker kill test broke when settings gained the model tiers.** The test starts a real worker and passes it every setting as an environment variable made with `str(value)`. The new dict settings came out as Python reprs (`{'ollama': ...}`), which pydantic-settings reads as JSON and rejects, so the worker never started and the test waited in vain. Fix: the test writes list and dict settings as JSON. Anything else that sets `LOTSE_LLM_PROVIDERS` or `LOTSE_LLM_TIERS` (the chart, in slice 10) must write JSON too.
+
+**A mutant hung the unit tests.** The cancellation test waited on an event set by a call the gateway makes; a mutation that kept the breaker open skipped the call, and the wait never ended. Fix: the wait has a 5 s bound, so the mutant fails the test instead.
+
 ## 2026-12-20 · M1 slice 10
 
 **`prevent_destroy` breaks a plain `terraform destroy`.** The project allows destroying `envs/demo` after a session, and the files bucket must survive it. Terraform refuses the whole plan when it would destroy a protected resource, and `terraform test` ignores the flag, so the tests could not show it. Fix: the runbook destroys every other module and resource by target.
