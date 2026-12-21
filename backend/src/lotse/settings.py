@@ -1,10 +1,48 @@
 """Configuration from the environment (prefix LOTSE_). No defaults for anything secret."""
 
+from datetime import date
+from decimal import Decimal
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Logical model tiers (spec section 9). Application code names a tier, never a model.
+Tier = Literal["local", "cheap", "strong", "judge"]
+TIERS: tuple[Tier, ...] = ("local", "cheap", "strong", "judge")
+
+
+class LLMProvider(BaseModel):
+    """An OpenAI-compatible endpoint."""
+
+    base_url: str
+    api_key: SecretStr | None = None  # Ollama needs none
+    # Per network phase (connect, write, read). A 7B model on a CPU can take a while.
+    timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+
+
+class LLMTarget(BaseModel):
+    """One model on one provider, with its price in USD per million tokens."""
+
+    provider: str
+    model: str = Field(min_length=1, max_length=200)
+    input_usd_per_mtok: Decimal = Field(default=Decimal(0), ge=0)
+    output_usd_per_mtok: Decimal = Field(default=Decimal(0), ge=0)
+
+
+def _ollama(model: str) -> list[LLMTarget]:
+    return [LLMTarget(provider="ollama", model=model)]
+
+
+# Owner decision 2026-12-21 (ADR 0009): Ollama serves every tier. The judge comes from
+# another model family than the strong tier, so it does not grade its own family's habits.
+DEFAULT_TIERS: dict[Tier, list[LLMTarget]] = {
+    "local": _ollama("qwen2.5:3b"),
+    "cheap": _ollama("qwen2.5:3b"),
+    "strong": _ollama("qwen2.5:7b"),
+    "judge": _ollama("llama3.1:8b"),
+}
 
 
 class StorageSettings(BaseSettings):
@@ -53,6 +91,31 @@ class Settings(StorageSettings):
     embed_query_prefix: str = "search_query: "
     embed_batch_size: int = Field(default=32, ge=1, le=256)
     embed_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+
+    # Chat models (ADR 0009). Both are JSON in the environment, e.g.
+    # LOTSE_LLM_PROVIDERS='{"ollama": {"base_url": "http://ollama:11434/v1"}}'.
+    # Each tier lists its targets in order: the first, then fallbacks.
+    llm_providers: dict[str, LLMProvider] = Field(
+        default_factory=lambda: {"ollama": LLMProvider(base_url="http://localhost:11434/v1")}
+    )
+    llm_tiers: dict[Tier, list[LLMTarget]] = Field(
+        default_factory=lambda: {tier: list(targets) for tier, targets in DEFAULT_TIERS.items()}
+    )
+    # The day the prices in llm_tiers were checked. Local models cost nothing.
+    llm_prices_as_of: date = date(2026, 12, 21)
+
+    @model_validator(mode="after")
+    def _every_tier_has_a_known_target(self) -> Self:
+        for tier in TIERS:
+            targets = self.llm_tiers.get(tier)
+            if not targets:
+                raise ValueError(f"llm_tiers: tier {tier!r} has no model")
+            for target in targets:
+                if target.provider not in self.llm_providers:
+                    raise ValueError(
+                        f"llm_tiers: tier {tier!r} names unknown provider {target.provider!r}"
+                    )
+        return self
 
 
 @lru_cache

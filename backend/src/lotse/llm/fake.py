@@ -14,6 +14,7 @@ from typing import Any
 
 from lotse.llm.client import Completion, Message, Usage
 from lotse.llm.embeddings import EMBEDDING_DIMENSIONS
+from lotse.llm.ledger import LedgerEntry
 
 _WORD = re.compile(r"\w+")
 
@@ -94,6 +95,16 @@ class FakeChatClient:
             ),
             finish_reason=self.finish_reason,
         )
+
+
+@dataclass
+class FakeLedger:
+    """Keeps ledger entries in memory, in order."""
+
+    entries: list[LedgerEntry] = field(default_factory=list)
+
+    async def record(self, entry: LedgerEntry) -> None:
+        self.entries.append(entry)
 
 
 def _tokens(text: str) -> int:

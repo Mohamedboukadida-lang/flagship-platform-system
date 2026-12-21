@@ -7,6 +7,7 @@ and the next worker finishes it without duplicate chunks.
 import asyncio
 import base64
 import hashlib
+import json
 import os
 import signal
 import sys
@@ -238,11 +239,16 @@ async def test_an_attempt_cut_off_mid_ingest_resumes_where_it_stopped(
 
 def worker_env(settings: Settings) -> dict[str, str]:
     env = {"PATH": os.environ.get("PATH", "")}
+    as_json = settings.model_dump(mode="json")
     for name, value in settings.model_dump().items():
         if value is None:
             continue
         if isinstance(value, SecretStr):
             value = value.get_secret_value()
+        elif isinstance(value, dict | list):
+            # Complex settings are read as JSON (the model tiers). No secrets inside: the
+            # test settings give the model providers no API key.
+            value = json.dumps(as_json[name])
         env[f"LOTSE_{name.upper()}"] = str(value)
     return env
 
