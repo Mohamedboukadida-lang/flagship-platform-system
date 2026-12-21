@@ -1,14 +1,24 @@
 import json
 import math
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
+from typing import Any
 
 import httpx
 import pytest
 from pydantic import SecretStr
 
-from lotse.llm.client import OpenAICompatibleClient, ProviderError, TransientProviderError
+from lotse.llm.client import (
+    Completion,
+    Message,
+    OpenAICompatibleClient,
+    ProviderError,
+    TransientProviderError,
+    Usage,
+)
 from lotse.llm.embeddings import EMBEDDING_DIMENSIONS, Embeddings, open_embeddings
-from lotse.llm.fake import FakeEmbeddingClient
+from lotse.llm.fake import FakeChatClient, FakeEmbeddingClient
 from lotse.settings import Settings
 
 SECRET_TEXT = "salary of the chief executive"
@@ -241,3 +251,214 @@ async def test_open_embeddings_uses_the_settings(monkeypatch: pytest.MonkeyPatch
         "model": "nomic-embed-text",
         "input": ["search_query: leave"],
     }
+
+
+# --- Chat completions ------------------------------------------------------------------------
+
+QUESTION = [
+    Message(role="system", content="Answer from the sources."),
+    Message(role="user", content=f"What is the {SECRET_TEXT}?"),
+]
+
+
+def chat_answer(
+    content: str | None = "Two days per month.",
+    finish_reason: str | None = "stop",
+    usage: dict[str, int] | None = None,
+) -> httpx.Response:
+    body: dict[str, Any] = {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "model": "served-name-may-differ",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": finish_reason,
+            }
+        ],
+        "usage": usage or {"prompt_tokens": 42, "completion_tokens": 7, "total_tokens": 49},
+    }
+    return httpx.Response(200, json=body)
+
+
+async def test_complete_posts_the_messages_and_returns_text_usage_and_finish_reason() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return chat_answer()
+
+    async with client(handler) as c:
+        completion = await c.complete("small-model", QUESTION, max_output_tokens=200)
+
+    assert completion == Completion(
+        text="Two days per month.",
+        model="small-model",
+        usage=Usage(input_tokens=42, output_tokens=7),
+        finish_reason="stop",
+    )
+    [request] = seen
+    assert (request.method, str(request.url)) == (
+        "POST",
+        "http://models.test/v1/chat/completions",
+    )
+    assert json.loads(request.content) == {
+        "model": "small-model",
+        "messages": [m.model_dump() for m in QUESTION],
+        "max_tokens": 200,
+        "temperature": 0.0,
+    }
+
+
+async def test_a_json_schema_asks_for_structured_output() -> None:
+    seen: list[httpx.Request] = []
+    schema = {"type": "object", "properties": {"answerable": {"type": "boolean"}}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return chat_answer('{"answerable": true}')
+
+    async with client(handler) as c:
+        completion = await c.complete("m", QUESTION, json_schema=schema)
+
+    assert completion.text == '{"answerable": true}'
+    assert json.loads(seen[0].content)["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "output", "schema": schema},
+    }
+
+
+async def test_a_refusal_without_text_comes_back_empty_with_its_finish_reason() -> None:
+    async with client(lambda r: chat_answer(None, "content_filter")) as c:
+        completion = await c.complete("m", QUESTION)
+    assert (completion.text, completion.finish_reason) == ("", "content_filter")
+
+
+async def test_a_missing_finish_reason_is_unknown_not_stop() -> None:
+    # Callers cache or trust only answers that ended with "stop".
+    async with client(lambda r: chat_answer(finish_reason=None)) as c:
+        completion = await c.complete("m", QUESTION)
+    assert completion.finish_reason == "unknown"
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        raise_timeout,
+        raise_connect,
+        lambda r: httpx.Response(429),
+        lambda r: httpx.Response(408),
+        lambda r: httpx.Response(500),
+        lambda r: httpx.Response(503),
+    ],
+    ids=["timeout", "connection-refused", "429", "408", "500", "503"],
+)
+async def test_chat_outages_and_rate_limits_are_transient(handler: Handler) -> None:
+    async with client(handler) as c:
+        with pytest.raises(TransientProviderError):
+            await c.complete("m", QUESTION)
+
+
+def in_ten_seconds() -> str:
+    return format_datetime(datetime.now(UTC) + timedelta(seconds=10), usegmt=True)
+
+
+@pytest.mark.parametrize(
+    ("header", "low", "high"),
+    [("7", 7.0, 7.0), ("0.5", 0.5, 0.5), ("-3", 0.0, 0.0), (None, None, None)],
+    ids=["seconds", "fraction", "negative", "absent"],
+)
+async def test_a_rate_limit_carries_retry_after(
+    header: str | None, low: float | None, high: float | None
+) -> None:
+    headers = {"Retry-After": header} if header is not None else {}
+    async with client(lambda r: httpx.Response(429, headers=headers)) as c:
+        with pytest.raises(TransientProviderError) as caught:
+            await c.complete("m", QUESTION)
+    if low is None:
+        assert caught.value.retry_after is None
+    else:
+        assert caught.value.retry_after is not None
+        assert low <= caught.value.retry_after <= (high or low)
+
+
+async def test_retry_after_may_be_a_date() -> None:
+    async with client(
+        lambda r: httpx.Response(503, headers={"Retry-After": in_ten_seconds()})
+    ) as c:
+        with pytest.raises(TransientProviderError) as caught:
+            await c.complete("m", QUESTION)
+    assert caught.value.retry_after is not None
+    assert 5 < caught.value.retry_after <= 10
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["soon", "Mon, 99 Foo 2026 00:00:00", "Mon, 21 Dec 2026 00:00:00 -0000"],
+    ids=["word", "bad-date", "no-time-zone"],
+)
+async def test_an_unreadable_retry_after_is_ignored(header: str) -> None:
+    async with client(lambda r: httpx.Response(429, headers={"Retry-After": header})) as c:
+        with pytest.raises(TransientProviderError) as caught:
+            await c.complete("m", QUESTION)
+    assert caught.value.retry_after is None
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        lambda r: httpx.Response(400, json={"error": f"prompt rejected: {SECRET_TEXT}"}),
+        lambda r: httpx.Response(401),
+        lambda r: httpx.Response(200, text=f"not json {SECRET_TEXT}"),
+        lambda r: httpx.Response(
+            200, json={"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 0}}
+        ),
+        lambda r: httpx.Response(
+            200, json={"choices": [{"message": {"content": SECRET_TEXT}, "finish_reason": "stop"}]}
+        ),
+        lambda r: httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": SECRET_TEXT, "completion_tokens": 1},
+            },
+        ),
+    ],
+    ids=["400", "401", "not-json", "no-choices", "no-usage", "bad-usage"],
+)
+async def test_unusable_chat_answers_are_permanent_errors_that_quote_no_content(
+    handler: Handler,
+) -> None:
+    async with client(handler) as c:
+        with pytest.raises(ProviderError) as caught:
+            await c.complete("m", QUESTION)
+    assert not isinstance(caught.value, TransientProviderError)
+    error: BaseException | None = caught.value
+    while error is not None:
+        assert "chief executive" not in str(error)
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+
+
+async def test_the_fake_chat_client_answers_in_order_and_records_calls() -> None:
+    fake = FakeChatClient(replies=["first", ProviderError("down"), "third"])
+    assert (await fake.complete("m", QUESTION)).text == "first"
+    with pytest.raises(ProviderError):
+        await fake.complete("m", QUESTION, temperature=0.5)
+    third = await fake.complete("m", QUESTION, json_schema={"type": "object"})
+    assert third.text == "third"
+    # Words stand in for tokens: 4 in the system message, 8 in the question.
+    assert third.usage == Usage(input_tokens=12, output_tokens=1)
+    assert [(c.temperature, c.json_schema) for c in fake.calls] == [
+        (0.0, None),
+        (0.5, None),
+        (0.0, {"type": "object"}),
+    ]
+    assert fake.calls[0].messages == tuple(QUESTION)
+    with pytest.raises(LookupError):
+        await fake.complete("m", QUESTION)
+
+
+async def test_the_fake_chat_client_can_answer_from_the_messages() -> None:
+    fake = FakeChatClient(default=lambda messages: messages[-1].content.upper())
+    assert (await fake.complete("m", QUESTION)).text == QUESTION[-1].content.upper()
