@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Not started | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slice 1 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,16 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-21 · M2 plan and slice 1 (chat schema)
+
+- M2 slice list and acceptance checks in `docs/pending.md`, with the owner decisions they need: models for the tiers (slice 3), the reranker (slice 6), and where the baseline runs (slice 9).
+- Migration `0006`: `threads`, `messages`, `citations` and the usage ledger `llm_calls`, each with forced RLS and the `tenant_isolation` policy, and tenant-bound composite foreign keys as in `0002`.
+  - A thread references its owner's membership, so ending a membership deletes the member's threads. Threads are private to their user; the chat service will filter on `user_id`.
+  - History and the ledger are append-only: the app role may insert and read `messages`, `citations` and `llm_calls`, nothing more. Deletes arrive only through the foreign keys (thread, document, membership, tenant).
+  - A citation names its chunk without a foreign key, so re-ingesting a document keeps history; it carries the document and collection, so deleting the document deletes the citation and reading history can check `collection_access` again.
+  - The ledger holds no prompts or answers, no foreign key to users (spend survives a user's removal), and checks its formats: purpose, tier, prompt hash, trace id, non-negative cost, and a cache tier exactly when the tier is `cache`.
+- Verified: 28 new isolation tests as `lotse_app` (reads, writes into another tenant, cross-tenant references, append-only rules, the three cascades, re-ingest keeping a citation, malformed ledger rows), and the gate now requires the four tables. 6 mutations of the migration each fail a test. Upgrade, downgrade and upgrade on a scratch database. `make check`: 174 unit tests; 188 integration and isolation tests pass, 1 skipped (the Ollama test).
 
 ### 2026-12-20 · M1 slice 10 (deploy pieces)
 

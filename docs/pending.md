@@ -73,6 +73,37 @@ Notes for later slices:
 
 Cut order if time runs short: MCP server, router, semantic cache, memory, forensics diff.
 
+## M2: gateway, RAG and chat (planned 14 Dec to 17 Jan; starts in the buffer, since M1 ended a week late)
+
+Spec sections 9, 10 and the streaming part of 7. Exit gate: golden set baseline and ablation table for four retrieval modes (keyword, vector, hybrid, hybrid with rerank). Cache, router and budgets are M7 (spec section 17); the gateway leaves room for them.
+
+Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its check passing in CI.
+
+| # | Slice | Acceptance check |
+| --- | --- | --- |
+| ~~1~~ | ~~Chat schema~~ | Done 2026-12-21 (see `docs/progress.md`) |
+| 2 | Chat model client: OpenAI-compatible `chat/completions` with JSON output, usage and finish reason; a fake chat client | Unit tests against a mock transport: success, JSON output, transient and permanent errors, no content in errors |
+| 3 | Gateway: logical tiers mapped to models in settings (prices with an as-of date), retries with backoff and `Retry-After`, a circuit breaker per provider, fallback, one `llm_calls` row per call. ADR: one gateway, logical tiers | Unit tests per rule; an integration test writes one ledger row with tokens and cost |
+| 4 | Versioned prompts: `prompts/<module>/<name>/vN.md`, loaded with a content hash | Unit tests: the hash follows the content; a missing prompt fails at startup |
+| 5 | `modules/rag` retrieval: the slice 9 search moves here (its isolation tests stay), modes keyword, vector and hybrid, query rewrite from the last 4 turns on the cheap tier, raw question on failure | Isolation tests green after the move; unit tests for the rewrite and its fallback |
+| 6 | Reranker on CPU, fused order when it fails; abstention threshold | Unit tests with a fake reranker; one check with the real model |
+| 7 | Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention | Unit tests with the fake chat client: a bad citation drops its sentence, nothing left abstains, repair once, then `ValidationFailed` |
+| 8 | Chat API: threads, history with citations, sending a message as SSE through a Redis stream with resumable event ids, `Idempotency-Key` on the POST, feedback | Integration tests: a full turn with fake models, resume with `Last-Event-ID`, a replayed key, another user's thread answers 404 |
+| 9 | Golden set and evaluation: synthetic corpus, 80 questions per demo tenant, recall at 6, MRR, citation validity, faithfulness, abstention accuracy, injection resistance, cost, latency, for the four modes | The exit gate: baseline and ablation table in `evals/baselines/` |
+| 10 | Deploy pieces: model endpoints and API key in the chart and the secret; ADRs (pgvector and full text in Postgres; validated JSON before display) | `helm lint`, render; ADRs written |
+
+Owner decisions needed before the slice that uses them:
+
+- Slice 3: which models back `cheap`, `strong` and `judge` (`local` is a small Ollama model). Any OpenAI-compatible endpoint works with the slice 2 client; the spec asks for hosted models in an EU region.
+- Slice 6: the reranker model and library. Hugging Face is not reachable from the build session, so the model would be fetched on the owner's machine or in the image build.
+- Slice 9: the baseline needs real models. The build session cannot download Ollama models, so it runs on the owner's machine or against a hosted endpoint.
+
+Notes:
+
+- Threads are private to their user: services filter on `user_id` (another user's thread answers 404, like another tenant's), as collections do with `collection_access` (ADR 0006). RLS stays per tenant.
+- Citations point at chunks without a foreign key: re-ingesting a document deletes the old version's chunks, and history must survive that. They also carry the document, version and collection, so history can re-check `collection_access` when it is read: a revoked grant must hide the source.
+- `llm_calls` is insert-only for the application role, like the spec's audit log.
+
 ## Repo housekeeping (repository settings, owner only)
 
 - Branch protection on `main` with the `ci` jobs required
