@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slice 1 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 and 2 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,14 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-21 · M2 slice 2 (chat model client)
+
+- `llm/client.py`: `OpenAICompatibleClient.complete(model, messages, max_output_tokens, temperature, json_schema)`, a `POST /chat/completions`. With a schema it asks for `response_format` `json_schema`; the caller validates the text anyway. Returns `Completion` (text, the requested model name, input and output tokens, finish reason). A refusal without text comes back as empty text with its finish reason; a missing finish reason is `unknown`, never `stop`. Usage is required, since the ledger and budgets depend on it.
+- Embeddings and chat share one request path, so both classify errors the same way: timeouts, refused connections, 408, 429 and 5xx are transient, anything else permanent, and no message quotes a prompt or a response body. Transient errors now carry the endpoint's `Retry-After` (seconds or an HTTP date) for the gateway.
+- `llm/fake.py`: `FakeChatClient`, scripted replies or exceptions in order, or an answer computed from the messages, with every call recorded.
+- No streaming method: answers are validated JSON before display (spec section 10).
+- Verified: 26 new unit tests against an httpx mock transport, and the 29 existing ones unchanged after the refactor. 9 mutations each fail a test (schema dropped, missing finish reason read as `stop`, `Retry-After` lost, negative or zone-less dates, no-choices check, null text, the token limit ignored, 429 permanent). An opt-in test against a real Ollama chat model (`LOTSE_TEST_OLLAMA_CHAT_MODEL`), skipped here. `make check`: 200 unit tests; 188 integration and isolation tests pass, 2 skipped (the Ollama tests). Not verified: any real chat model.
 
 ### 2026-12-21 · M2 plan and slice 1 (chat schema)
 

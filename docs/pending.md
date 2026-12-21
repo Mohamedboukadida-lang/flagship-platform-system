@@ -82,7 +82,7 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 | # | Slice | Acceptance check |
 | --- | --- | --- |
 | ~~1~~ | ~~Chat schema~~ | Done 2026-12-21 (see `docs/progress.md`) |
-| 2 | Chat model client: OpenAI-compatible `chat/completions` with JSON output, usage and finish reason; a fake chat client | Unit tests against a mock transport: success, JSON output, transient and permanent errors, no content in errors |
+| ~~2~~ | ~~Chat model client~~ | Done 2026-12-21 (see `docs/progress.md`); not yet run against a real chat model |
 | 3 | Gateway: logical tiers mapped to models in settings (prices with an as-of date), retries with backoff and `Retry-After`, a circuit breaker per provider, fallback, one `llm_calls` row per call. ADR: one gateway, logical tiers | Unit tests per rule; an integration test writes one ledger row with tokens and cost |
 | 4 | Versioned prompts: `prompts/<module>/<name>/vN.md`, loaded with a content hash | Unit tests: the hash follows the content; a missing prompt fails at startup |
 | 5 | `modules/rag` retrieval: the slice 9 search moves here (its isolation tests stay), modes keyword, vector and hybrid, query rewrite from the last 4 turns on the cheap tier, raw question on failure | Isolation tests green after the move; unit tests for the rewrite and its fallback |
@@ -103,6 +103,9 @@ Notes:
 - Threads are private to their user: services filter on `user_id` (another user's thread answers 404, like another tenant's), as collections do with `collection_access` (ADR 0006). RLS stays per tenant.
 - Citations point at chunks without a foreign key: re-ingesting a document deletes the old version's chunks, and history must survive that. They also carry the document, version and collection, so history can re-check `collection_access` when it is read: a revoked grant must hide the source.
 - `llm_calls` is insert-only for the application role, like the spec's audit log.
+- The chat client has no streaming: answers are validated JSON before display (spec section 10). Add `stream` only if the line-based format becomes necessary.
+- The chat client was never run against a real model. Once with Ollama: `ollama pull qwen2.5:3b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:3b uv run pytest backend/tests/integration/test_ollama.py`. Whether an endpoint enforces `response_format` with a JSON schema varies; slice 7 validates the text either way.
+- `TransientProviderError.retry_after` carries the endpoint's `Retry-After` in seconds; the gateway (slice 3) decides how long to wait and caps it.
 
 ## Repo housekeeping (repository settings, owner only)
 
