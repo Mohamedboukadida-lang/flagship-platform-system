@@ -85,7 +85,7 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 | ~~2~~ | ~~Chat model client~~ | Done 2026-12-21 (see `docs/progress.md`); not yet run against a real chat model |
 | ~~3~~ | ~~Gateway~~ | Done 2026-12-21 (see `docs/progress.md`, ADR 0009); not yet run against a real chat model |
 | ~~4~~ | ~~Versioned prompts~~ | Done 2026-12-22 (see `docs/progress.md`) |
-| 5 | `modules/rag` retrieval: the slice 9 search moves here (its isolation tests stay), modes keyword, vector and hybrid, query rewrite from the last 4 turns on the cheap tier, raw question on failure | Isolation tests green after the move; unit tests for the rewrite and its fallback |
+| ~~5~~ | ~~Retrieval: modes and query rewrite~~ | Done 2026-12-22 (see `docs/progress.md`). The search query stayed in `documents.service` instead of moving to `rag` (AGENTS.md: modules meet through `service.py`, never through each other's tables) |
 | 6 | Reranker on CPU, fused order when it fails; abstention threshold | Unit tests with a fake reranker; one check with the real model |
 | 7 | Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention | Unit tests with the fake chat client: a bad citation drops its sentence, nothing left abstains, repair once, then `ValidationFailed` |
 | 8 | Chat API: threads, history with citations, sending a message as SSE through a Redis stream with resumable event ids, `Idempotency-Key` on the POST, feedback | Integration tests: a full turn with fake models, resume with `Last-Event-ID`, a replayed key, another user's thread answers 404 |
@@ -109,6 +109,9 @@ Notes:
 - Nothing stops an edit to a published prompt file except review (AGENTS.md hazard). If it happens, consider a CI check that compares each `vN.md` with its hash on `main`.
 - `rag/rewrite` v1 was written before slice 5 and never run against a model; slice 5 may replace it with v2 after its first tests.
 - The worker loads no prompts yet: it calls no chat model. Load them in the worker when a job first does (M6 agents, or a rewrite job).
+- The query rewrite is not called by anything yet: the chat turn (slice 8) calls `rag.service.rewrite` with `rag_history_turns` and `rag_rewrite_seconds`, then `retrieve`. Measure the rewrite on Ollama and set `LOTSE_RAG_REWRITE_SECONDS` from it; 3 s is a guess.
+- A rewrite that times out while its ledger row is being written loses that row (the call cost nothing on Ollama). If hosted models come back, write the row outside the timeout.
+- A "turn" for the rewrite is one message, user or assistant, so 4 turns are two exchanges. The spec does not say; the golden set's follow-up questions (slice 9) will show whether 4 is enough.
 - Embeddings do not go through the gateway and write no ledger row. Spec section 9 lists an `embed` tier in the ledger; decide in M7 (budgets) whether embedding calls are accounted.
 
 ## Repo housekeeping (repository settings, owner only)

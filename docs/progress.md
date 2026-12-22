@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 4 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 5 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,16 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-22 · M2 slice 5 (retrieval modes and query rewrite)
+
+- Plan change, recorded in `docs/pending.md` before the code: the search query stays in `documents.service`, which owns `chunks`, `documents` and `collections`. Moving it to `rag` would have had one module read another's tables, which AGENTS.md rules out. The slice 9 isolation tests stay where they were and still pass.
+- `documents.service.search(..., mode=)`: `keyword` (words only, no vector needed), `vector` (the embedding only) or `hybrid` (both, fused by reciprocal rank; the default, unchanged). A parameter switches each side off; under a generic plan the switched-off HNSW scan shows as never executed. An unknown mode or a missing vector fails before the query runs.
+- New module `modules/rag`:
+  - `rewrite(gateway, prompts, ctx, question, history, turns=4, budget_seconds=3.0)` asks the cheap tier, with prompt `rag/rewrite` v1, for a standalone query built from the last turns (each clipped to 1,000 characters, in tags, as data). It never fails. It uses the raw question when there is no history (no model call), when the budget runs out, when no model answers or one rejects the request, and when the reply is unusable: empty, more than one line, or over 500 characters. It strips quotes. Each fallback is logged with its reason and no text.
+  - `retrieve(session, principal, embeddings, query, mode)` checks `documents:read` before embedding, embeds the query only outside keyword mode, and calls the search.
+- Settings `LOTSE_RAG_HISTORY_TURNS` (4) and `LOTSE_RAG_REWRITE_SECONDS` (3 s, longer than the spec's 300 ms because Ollama runs every tier; not measured yet).
+- Verified: 21 unit tests for the rewrite: each fallback, the window of turns, clipping, the messages and limits sent, quotes, the length limit, the ledger row (purpose, cheap tier, prompt hash), logs without text, the permission check before embedding, and the mode checks. 7 isolation tests as `lotse_app`: keyword ranks by words alone and needs no vector, keyword without words finds nothing, vector ranks by the embedding alone, hybrid is the default, and every mode hides restricted collections and other tenants. 3 isolation tests for `retrieve`: keyword embeds nothing, the other modes embed the query once with the query prefix. 19 mutations each fail a test. A flaky gateway test from slice 3 was found and fixed; re-running slice 3's 21 mutations showed one had only been caught by the flake, so a settings test was added (`docs/what-broke.md`). `make check`: 293 unit tests; 202 integration and isolation tests pass, 2 skipped (the Ollama tests). Not verified: the rewrite prompt with a real model, and its latency.
 
 ### 2026-12-22 · M2 slice 4 (versioned prompts)
 

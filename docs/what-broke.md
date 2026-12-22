@@ -2,6 +2,10 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-22 · M2 slice 5
+
+**A gateway test failed about one run in four, since slice 3.** `test_gateway_opens_the_breaker_and_skips_the_provider` moved the fake clock exactly 30 s past the moment the breaker opened. That moment came after retry waits with real random jitter, so the clock held an uneven float, and `(opened + 30) - opened` came out just under 30 in about a quarter of runs (a simulation of 100,000 runs: 25,158). The breaker stayed open and the test failed. Fix: the test moves 31 s; the exact 30 s boundary stays tested on the breaker alone, with round numbers. Consequence: slice 3 reported 21 mutations caught, but one of them (a tier with an empty list of models accepted by the settings) had been caught only by this flake. All 21 were re-run with the fixed test; that one survived, and a new test now catches it.
+
 ## 2026-12-21 · M2 slice 3
 
 **The worker kill test broke when settings gained the model tiers.** The test starts a real worker and passes it every setting as an environment variable made with `str(value)`. The new dict settings came out as Python reprs (`{'ollama': ...}`), which pydantic-settings reads as JSON and rejects, so the worker never started and the test waited in vain. Fix: the test writes list and dict settings as JSON. Anything else that sets `LOTSE_LLM_PROVIDERS` or `LOTSE_LLM_TIERS` (the chart, in slice 10) must write JSON too.
