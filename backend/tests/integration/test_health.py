@@ -1,6 +1,7 @@
 import httpx
 from fastapi import FastAPI
 
+from lotse.llm.prompts import REQUIRED
 from lotse.main import create_app
 
 from ..conftest import Jwks, make_settings
@@ -39,3 +40,9 @@ async def test_not_ready_when_redis_is_unreachable(jwks: Jwks, database: str) ->
 async def test_liveness_does_not_depend_on_stores(jwks: Jwks, database: str) -> None:
     app = create_app(make_settings(jwks, redis_url="redis://127.0.0.1:1/0"))
     assert (await _get(app, "/healthz")).status_code == 200
+
+
+async def test_the_app_starts_with_the_repository_prompts(app: FastAPI) -> None:
+    prompts = app.state.resources.prompts
+    assert set(REQUIRED) <= prompts.names()
+    assert prompts.get("rag/rewrite").version >= 1

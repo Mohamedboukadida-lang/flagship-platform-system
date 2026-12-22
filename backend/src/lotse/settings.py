@@ -3,6 +3,7 @@
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, SecretStr, model_validator
@@ -91,6 +92,10 @@ class Settings(StorageSettings):
     embed_query_prefix: str = "search_query: "
     embed_batch_size: int = Field(default=32, ge=1, le=256)
     embed_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+
+    # Versioned prompts (llm/prompts.py), relative to the working directory: the repository
+    # root locally, /app in the image.
+    prompts_dir: Path = Path("prompts")
 
     # Chat models (ADR 0009). Both are JSON in the environment, e.g.
     # LOTSE_LLM_PROVIDERS='{"ollama": {"base_url": "http://ollama:11434/v1"}}'.

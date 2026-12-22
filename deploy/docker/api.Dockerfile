@@ -17,6 +17,7 @@ COPY --from=build /app/.venv /app/.venv
 COPY backend/alembic.ini backend/alembic.ini
 COPY backend/alembic backend/alembic
 COPY backend/logging.json backend/logging.json
+COPY prompts prompts
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001
 EXPOSE 8000

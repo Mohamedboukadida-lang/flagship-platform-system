@@ -7,4 +7,5 @@
 !backend/alembic.ini
 !backend/alembic
 !backend/logging.json
+!prompts
 **/__pycache__

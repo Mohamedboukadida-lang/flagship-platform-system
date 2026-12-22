@@ -155,6 +155,7 @@ def make_settings(jwks: Jwks, **overrides: Any) -> Settings:
         "oidc_issuer": ISSUER,
         "oidc_jwks_url": jwks.url,
         "oidc_audience": AUDIENCE,
+        "prompts_dir": BACKEND.parent / "prompts",  # whatever directory pytest runs from
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
