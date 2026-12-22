@@ -1,20 +1,23 @@
-"""Retrieval for document questions (spec section 10): query rewrite, search, rerank, and the
-abstention check.
+"""Document questions (spec section 10): query rewrite, search, rerank, the abstention check,
+and the answer with validated citations.
 
 The search itself is `documents.service.search`, which owns the tables it reads; this module
-decides what to search for, how, and which hits are good enough. Answering is slice 7.
+decides what to search for, how, which hits are good enough, and what may be said about them.
 """
 
 import asyncio
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lotse.core.auth import Principal
+from lotse.core.errors import ValidationFailed
 from lotse.llm.client import Message, ProviderError
 from lotse.llm.embeddings import Embeddings
 from lotse.llm.gateway import CallContext, Gateway, LLMRequest
@@ -25,7 +28,9 @@ from lotse.modules.documents.service import SEARCH_K, SearchHit, SearchMode
 
 log = logging.getLogger(__name__)
 
-REWRITE_PROMPT = "rag/rewrite"  # listed in llm.prompts.REQUIRED
+REWRITE_PROMPT = "rag/rewrite"  # listed in llm.prompts.REQUIRED, as are the two below
+ANSWER_PROMPT = "rag/answer"
+REPAIR_PROMPT = "rag/answer_repair"
 _TURN_CHARS = 1000  # per history turn sent to the rewrite; long answers matter little there
 _QUERY_CHARS = 500  # a longer "query" is an answer or a ramble, not a search query
 _REWRITE_TOKENS = 128
@@ -210,3 +215,184 @@ def abstain_reason(
     if threshold is not None and top is not None and top < threshold:
         return "low_score"
     return None
+
+
+# Answer: numbered sources in, JSON sentences with citations out, each citation checked.
+
+_SOURCE_CHARS = 6000  # per source; chunks are far shorter, this only bounds a bad one
+_ANSWER_TOKENS = 2048  # 12 sentences of 600 characters, plus the JSON around them
+_BAD_REPLY_CHARS = 4000  # of the invalid reply, shown back to the model for the repair
+_PROBLEMS = 10  # validation problems listed in the repair request
+# Tags that delimit the sources and the question. Text that contains one is escaped so it
+# cannot end its block early (spec section 14, untrusted-content wrapping).
+_DELIMITER = re.compile(r"<(/?)(sources|question)>", re.IGNORECASE)
+_FENCE = re.compile(r"^```(?:json)?\s*\n(.*)\n```$", re.DOTALL)
+
+AbstainReason = Literal["no_candidates", "low_score", "not_in_sources"]
+
+
+class Sentence(BaseModel):
+    text: str = Field(max_length=600)
+    citations: list[Annotated[str, Field(max_length=16)]] = Field(max_length=4)  # "S1"
+
+
+class RagOutput(BaseModel):
+    """What the model must reply. Its JSON schema goes with the request."""
+
+    answerable: bool
+    sentences: list[Sentence] = Field(max_length=12)
+
+
+ANSWER_SCHEMA = RagOutput.model_json_schema()
+
+
+@dataclass(frozen=True)
+class Cited:
+    text: str
+    sources: tuple[SearchHit, ...]  # in the order the sentence cited them
+
+
+@dataclass(frozen=True)
+class Answer:
+    sentences: tuple[Cited, ...]
+    # Why no answer is given, or None. Before generation: no_candidates or low_score; after:
+    # not_in_sources, when the model says so or no sentence survived validation.
+    abstained: AbstainReason | None
+    dropped: int  # sentences removed because a citation named no retrieved source
+    repaired: bool  # the first reply was invalid and a repair call was made
+
+    @classmethod
+    def abstain(
+        cls, reason: AbstainReason, *, dropped: int = 0, repaired: bool = False
+    ) -> "Answer":
+        return cls((), reason, dropped, repaired)
+
+
+def _escape(text: str) -> str:
+    return _DELIMITER.sub(r"<\\\1\2>", text)
+
+
+def source_label(index: int) -> str:
+    return f"S{index + 1}"
+
+
+def answer_messages(prompt_text: str, question: str, hits: Sequence[SearchHit]) -> list[Message]:
+    blocks = []
+    for i, hit in enumerate(hits):
+        where = f"{hit.title} > {hit.heading_path}" if hit.heading_path else hit.title
+        blocks.append(
+            f"[{source_label(i)}] {_escape(where)}\n{_escape(hit.content[:_SOURCE_CHARS])}"
+        )
+    sources = "\n\n".join(blocks)
+    return [
+        Message(role="system", content=prompt_text),
+        Message(
+            role="user",
+            content=(
+                f"<sources>\n{sources}\n</sources>\n\n<question>\n{_escape(question)}\n</question>"
+            ),
+        ),
+    ]
+
+
+def parse_output(text: str) -> RagOutput:
+    """The model's reply as RagOutput. One surrounding code fence is tolerated: small models
+    add it even when told not to. Raises ValidationError."""
+    stripped = text.strip()
+    fenced = _FENCE.match(stripped)
+    return RagOutput.model_validate_json(fenced.group(1) if fenced else stripped)
+
+
+def problems(exc: ValidationError) -> str:
+    """Where the reply went wrong, for the repair request. Locations and messages only: the
+    rejected values are the model's own text and add nothing."""
+    lines = []
+    for error in exc.errors()[:_PROBLEMS]:  # "loc" and "msg" only, never "input"
+        where = ".".join(str(part) for part in error["loc"]) or "reply"
+        lines.append(f"- {where}: {error['msg']}")
+    return "\n".join(lines)
+
+
+def _label(citation: str) -> str:
+    return citation.strip().strip("[]").strip().upper()  # "[s2] " -> "S2"
+
+
+def validate_citations(output: RagOutput, hits: Sequence[SearchHit]) -> tuple[list[Cited], int]:
+    """The sentences whose every citation names a retrieved source, and how many were not.
+    A sentence without text or without any citation is not kept either."""
+    by_label = {source_label(i): hit for i, hit in enumerate(hits)}
+    kept: list[Cited] = []
+    for sentence in output.sentences:
+        text = sentence.text.strip()
+        labels = list(dict.fromkeys(_label(c) for c in sentence.citations))
+        if text and labels and all(label in by_label for label in labels):
+            kept.append(Cited(text, tuple(by_label[label] for label in labels)))
+    return kept, len(output.sentences) - len(kept)
+
+
+async def answer(
+    gateway: Gateway,
+    prompts: Prompts,
+    ctx: CallContext,
+    question: str,
+    reranked: Reranked,
+    *,
+    threshold: float | None = None,
+) -> Answer:
+    """An answer to `question` from the reranked hits, every sentence citing them, or an
+    abstention. Raises ValidationFailed when the reply is unusable twice, and lets provider
+    errors through: a request the model cannot serve is not repaired."""
+    early = abstain_reason(reranked, threshold)
+    fields = {"tenant_id": str(ctx.tenant_id), "sources": len(reranked.hits)}
+    if early is not None:
+        log.info("rag answer", extra={**fields, "abstained": early})
+        return Answer.abstain(early)
+    hits = [ranked.hit for ranked in reranked.hits]
+    prompt = prompts.get(ANSWER_PROMPT)
+    messages = answer_messages(prompt.text, question, hits)
+    request = LLMRequest(
+        purpose="rag.answer",
+        tier="strong",
+        messages=tuple(messages),
+        prompt_hash=prompt.hash,
+        max_output_tokens=_ANSWER_TOKENS,
+        json_schema=ANSWER_SCHEMA,
+    )
+    reply = (await gateway.complete(ctx, request)).text
+    repaired = False
+    try:
+        output = parse_output(reply)
+    except ValidationError as exc:
+        repaired = True
+        log.warning("rag answer invalid, repairing", extra={**fields, "errors": exc.error_count()})
+        repair = prompts.get(REPAIR_PROMPT)
+        retry = request.model_copy(
+            update={
+                "purpose": "rag.answer.repair",
+                "prompt_hash": repair.hash,
+                "messages": (
+                    *messages,
+                    Message(role="assistant", content=reply[:_BAD_REPLY_CHARS]),
+                    Message(
+                        role="user",
+                        content=f"{repair.text}\n\n<problems>\n{problems(exc)}\n</problems>",
+                    ),
+                ),
+            }
+        )
+        try:
+            output = parse_output((await gateway.complete(ctx, retry)).text)
+        except ValidationError as again:
+            log.warning(
+                "rag answer invalid after repair", extra={**fields, "errors": again.error_count()}
+            )
+            raise ValidationFailed("rag answer invalid after one repair") from None
+    kept, dropped = validate_citations(output, hits)
+    counts = {**fields, "sentences": len(output.sentences), "kept": len(kept), "dropped": dropped}
+    if not output.answerable or not kept:
+        log.info(
+            "rag answer", extra={**counts, "abstained": "not_in_sources", "repaired": repaired}
+        )
+        return Answer.abstain("not_in_sources", dropped=dropped, repaired=repaired)
+    log.info("rag answer", extra={**counts, "abstained": None, "repaired": repaired})
+    return Answer(tuple(kept), None, dropped, repaired)

@@ -18,7 +18,7 @@ from pathlib import Path
 
 # The prompts this build uses. A module that starts using a prompt adds its name here, so a
 # deployment without the file fails at startup instead of on the first request.
-REQUIRED: tuple[str, ...] = ("rag/rewrite",)
+REQUIRED: tuple[str, ...] = ("rag/rewrite", "rag/answer", "rag/answer_repair")
 
 _PART = re.compile(r"^[a-z][a-z0-9_]*$")
 _VERSION = re.compile(r"^v([1-9][0-9]*)\.md$")
