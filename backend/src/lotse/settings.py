@@ -97,6 +97,12 @@ class Settings(StorageSettings):
     # root locally, /app in the image.
     prompts_dir: Path = Path("prompts")
 
+    # Retrieval (spec section 10). Turns are messages, user or assistant, newest last.
+    rag_history_turns: int = Field(default=4, ge=0, le=20)
+    # Time for the query rewrite before the raw question is used instead. The spec budgets
+    # 300 ms for a hosted model; a 3B model on Ollama needs more, so measure and lower it.
+    rag_rewrite_seconds: float = Field(default=3.0, gt=0, le=30)
+
     # Chat models (ADR 0009). Both are JSON in the environment, e.g.
     # LOTSE_LLM_PROVIDERS='{"ollama": {"base_url": "http://ollama:11434/v1"}}'.
     # Each tier lists its targets in order: the first, then fallbacks.
