@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 import asyncpg
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -103,7 +104,7 @@ async def search(
     sessions: async_sessionmaker[AsyncSession],
     who: Principal,
     query: str,
-    vector: list[float],
+    vector: list[float] | None,
     **kwargs: Any,
 ) -> list[service.SearchHit]:
     async with db.tenant_session_for(sessions, who.tenant_id, who.user_id) as session:
@@ -248,3 +249,86 @@ async def test_the_vector_alone_ranks_when_no_word_matches(
     hits = await search(sessions, principal(world, world.adam), "zzz", unit(2))
     assert [h.content for h in hits][:1] == ["remote work"]
     assert all(h.sparse_rank is None for h in hits)
+
+
+# Modes (M2 slice 5): words only, the embedding only, or both fused.
+
+MIXED = [
+    ("parental leave lasts twelve months", [-v for v in unit(0)]),  # words only
+    ("holiday entitlement", unit(0)),  # vector only
+    ("parental leave and holiday entitlement", unit(0, 0.01)),  # both
+    ("canteen opening hours", unit(9)),  # neither
+]
+
+
+async def test_keyword_mode_ranks_by_words_alone_and_needs_no_vector(
+    admin: asyncpg.Connection, sessions: async_sessionmaker[AsyncSession], world: World
+) -> None:
+    await seed(admin, world.tenant_a, world.alice, MIXED)
+    hits = await search(
+        sessions, principal(world, world.adam), "parental leave", None, mode="keyword"
+    )
+    assert {h.content for h in hits} == {
+        "parental leave lasts twelve months",
+        "parental leave and holiday entitlement",
+    }
+    assert all(h.dense_rank is None and h.sparse_rank is not None for h in hits)
+    assert [h.score for h in hits] == sorted((h.score for h in hits), reverse=True)
+
+
+async def test_keyword_mode_without_words_finds_nothing(
+    admin: asyncpg.Connection, sessions: async_sessionmaker[AsyncSession], world: World
+) -> None:
+    await seed(admin, world.tenant_a, world.alice, MIXED)
+    assert await search(sessions, principal(world, world.adam), "?!", None, mode="keyword") == []
+
+
+async def test_vector_mode_ranks_by_the_embedding_alone(
+    admin: asyncpg.Connection, sessions: async_sessionmaker[AsyncSession], world: World
+) -> None:
+    await seed(admin, world.tenant_a, world.alice, MIXED)
+    hits = await search(
+        sessions, principal(world, world.adam), "parental leave", unit(0), mode="vector"
+    )
+    assert [h.content for h in hits] == [
+        "holiday entitlement",
+        "parental leave and holiday entitlement",
+        "canteen opening hours",
+        "parental leave lasts twelve months",
+    ]
+    assert all(h.sparse_rank is None for h in hits)
+    assert [h.dense_rank for h in hits] == [1, 2, 3, 4]
+
+
+async def test_hybrid_is_the_default_and_uses_both(
+    admin: asyncpg.Connection, sessions: async_sessionmaker[AsyncSession], world: World
+) -> None:
+    await seed(admin, world.tenant_a, world.alice, MIXED)
+    adam = principal(world, world.adam)
+    default = await search(sessions, adam, "parental leave", unit(0))
+    hybrid = await search(sessions, adam, "parental leave", unit(0), mode="hybrid")
+    assert default == hybrid
+    assert hybrid[0].content == "parental leave and holiday entitlement"
+    assert hybrid[0].dense_rank is not None
+    assert hybrid[0].sparse_rank is not None
+
+
+@pytest.mark.parametrize("mode", ["keyword", "vector", "hybrid"])
+async def test_every_mode_hides_restricted_collections_and_other_tenants(
+    admin: asyncpg.Connection,
+    sessions: async_sessionmaker[AsyncSession],
+    world: World,
+    mode: str,
+) -> None:
+    await seed(admin, world.tenant_a, world.alice, [("open leave rule", unit(0, 0.02))])
+    await seed(
+        admin,
+        world.tenant_a,
+        world.alice,
+        [("restricted leave rule", unit(0))],
+        visibility="restricted",
+    )
+    await seed(admin, world.tenant_b, world.bob, [("other tenant leave rule", unit(0))])
+    vector = None if mode == "keyword" else unit(0)
+    hits = await search(sessions, principal(world, world.adam), "leave rule", vector, mode=mode)
+    assert [h.content for h in hits] == ["open leave rule"]

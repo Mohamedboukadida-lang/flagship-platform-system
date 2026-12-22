@@ -457,9 +457,12 @@ def _vector(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
 
 
-# Search (spec section 10, hybrid retrieval). M1 proves documents are searchable; the M2
-# retrieval module builds on this query and adds rewriting, reranking and citations.
+# Search (spec section 10, hybrid retrieval). The query lives here because this module owns
+# chunks, documents and collections; modules/rag calls it and adds rewriting, reranking and
+# citations.
 
+SearchMode = Literal["keyword", "vector", "hybrid"]
+SEARCH_MODES: tuple[SearchMode, ...] = ("keyword", "vector", "hybrid")
 SEARCH_K = 30
 RRF_K = 60
 _MAX_TERMS = 32
@@ -480,7 +483,7 @@ _SEARCH = text(
       FROM chunks ch
       JOIN documents d ON d.id = ch.document_id
        AND d.status = 'ready' AND d.current_version = ch.version
-      WHERE ch.collection_id IN (SELECT id FROM readable)
+      WHERE :dense AND ch.collection_id IN (SELECT id FROM readable)
       ORDER BY distance
       LIMIT :k
     ),
@@ -494,7 +497,7 @@ _SEARCH = text(
       JOIN documents d ON d.id = ch.document_id
        AND d.status = 'ready' AND d.current_version = ch.version,
            to_tsquery('simple', :terms) AS q
-      WHERE ch.tsv @@ q AND ch.collection_id IN (SELECT id FROM readable)
+      WHERE :sparse AND ch.tsv @@ q AND ch.collection_id IN (SELECT id FROM readable)
       ORDER BY ts_rank_cd(ch.tsv, q) DESC, ch.id
       LIMIT :k
     )
@@ -534,13 +537,23 @@ async def search(
     session: AsyncSession,
     principal: Principal,
     query: str,
-    vector: Sequence[float],
+    vector: Sequence[float] | None,
     *,
+    mode: SearchMode = "hybrid",
     collection_ids: Sequence[UUID] | None = None,
     k: int = SEARCH_K,
 ) -> list[SearchHit]:
-    """The best chunks for a question, from collections the caller may read."""
+    """The best chunks for a question, from collections the caller may read.
+
+    `mode` picks the rankers: words only (`keyword`, no vector needed), the embedding only
+    (`vector`), or both fused (`hybrid`). The fused score of a single ranker keeps its order.
+    """
     principal.require("documents:read")
+    dense = mode in ("vector", "hybrid")
+    if mode not in SEARCH_MODES:
+        raise ValueError(f"unknown search mode {mode!r}")
+    if dense and vector is None:
+        raise ValueError(f"{mode} search needs a vector")
     # An approximate index with a filter can run out of candidates before it finds k rows
     # the caller may read (a small tenant next to a large one). Iterative scans keep going.
     await session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
@@ -549,7 +562,9 @@ async def search(
         {
             **_access(principal),
             "collections": None if collection_ids is None else list(collection_ids),
-            "vector": _vector(vector),
+            "dense": dense,
+            "sparse": mode in ("keyword", "hybrid"),
+            "vector": _vector(vector) if dense and vector is not None else None,
             "terms": search_terms(query),
             "k": k,
             "rrf": RRF_K,
