@@ -87,7 +87,7 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 | ~~4~~ | ~~Versioned prompts~~ | Done 2026-12-22 (see `docs/progress.md`) |
 | ~~5~~ | ~~Retrieval: modes and query rewrite~~ | Done 2026-12-22 (see `docs/progress.md`). The search query stayed in `documents.service` instead of moving to `rag` (AGENTS.md: modules meet through `service.py`, never through each other's tables) |
 | ~~6~~ | ~~Reranker on CPU, fused order when it fails; abstention threshold~~ | Done 2026-12-22 (see `docs/progress.md`, ADR 0010). Reranks 10 candidates in 2.5 s, not 30 in 250 ms as the spec says: out of reach on two vCPUs |
-| 7 | Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention | Unit tests with the fake chat client: a bad citation drops its sentence, nothing left abstains, repair once, then `ValidationFailed` |
+| ~~7~~ | ~~Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention~~ | Done 2026-12-22 (see `docs/progress.md`); not yet run against a real chat model |
 | 8 | Chat API: threads, history with citations, sending a message as SSE through a Redis stream with resumable event ids, `Idempotency-Key` on the POST, feedback | Integration tests: a full turn with fake models, resume with `Last-Event-ID`, a replayed key, another user's thread answers 404 |
 | 9 | Golden set and evaluation: synthetic corpus, 80 questions per demo tenant, recall at 6, MRR, citation validity, faithfulness, abstention accuracy, injection resistance, cost, latency, for the four modes | The exit gate: baseline and ablation table in `evals/baselines/` |
 | 10 | Deploy pieces: model endpoints and API key in the chart and the secret; ADRs (pgvector and full text in Postgres; validated JSON before display) | `helm lint`, render; ADRs written |
@@ -119,6 +119,11 @@ Notes:
 - `tokenizers` is held below 1.0 (1.0.0 of 2026-12-15 changed its API) and brings `huggingface-hub` along unused. Upgrade with a check of `enable_truncation`, `enable_padding` and `encode_batch`.
 - The image uses the AVX2 model file. If the node has VNNI (most Cascade Lake and newer Xeons), `onnx/model_qint8_avx512_vnni.onnx` was 40 % faster here; Graviton needs `model_qint8_arm64.onnx`. Changing it is a manifest change (path and sha256).
 - The local Hugging Face hosts (`huggingface.co`, `us.aws.cdn.hf.co`) are allowed in the build session's cloud environment `portfolio-projects`, which serves both repositories. CI on GitHub reaches them directly.
+- Slice 8: citation rows need `collection_id` and `version`, which `SearchHit` does not carry. Add them to the search query's output, in `documents.service`, when the chat turn persists citations.
+- Slice 8: `rag.service.answer` gets the question its caller passes. The spec passes the raw question, with no history, so a follow-up ("and for part-time staff?") reaches the answer model without its context. Pass the rewritten query, or both, and let the golden set's follow-up questions decide.
+- Slice 8: answer generation has no time limit of its own (the gateway's retries bound each call). The chat turn needs an overall budget, and the SSE stream needs a status event while generating.
+- The query rewrite (slice 5) does not escape `</conversation>` or `</question>` inside history or the question, unlike the answer step. Fix it with the shared wrapper from spec section 14 (`guardrails/wrap.py`) by M8 at the latest, or in slice 8 when history is wired in.
+- The answer prompt was never run against a real model: `ollama pull qwen2.5:7b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:7b uv run pytest backend/tests/integration/test_ollama.py`. Whether Ollama enforces the schema (it has a `$defs` reference) is unverified; the reply is validated either way.
 - Embeddings do not go through the gateway and write no ledger row. Spec section 9 lists an `embed` tier in the ledger; decide in M7 (budgets) whether embedding calls are accounted.
 
 ## Repo housekeeping (repository settings, owner only)

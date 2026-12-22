@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 6 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 7 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,22 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-22 · M2 slice 7 (answer with validated citations)
+
+- `rag.service.answer(gateway, prompts, ctx, question, reranked, threshold=None)`:
+  - It abstains before any model call when there are no hits (`no_candidates`) or the top rerank score is under the threshold (`low_score`).
+  - Otherwise it numbers the reranked hits S1 to Sn, each with its title and heading path and clipped at 6,000 characters. It escapes `<sources>` and `<question>` tags, in any case, inside the sources and the question, so text cannot close its block early.
+  - It asks the strong tier for JSON, with the schema in the request: `answerable`, up to 12 sentences of up to 600 characters, and up to 4 citations each.
+- A reply that is not JSON of that shape gets one repair call (purpose `rag.answer.repair`). The call carries the conversation so far, the bad reply clipped at 4,000 characters, and up to 10 problems as location and message, without the rejected values. A second bad reply raises `ValidationFailed` (502 `model_output_invalid`), not chained to the pydantic error, which quotes the model's text. One code fence around the JSON is accepted without a repair. Provider errors are not repaired.
+- Validation keeps a sentence only if it has text and every citation names a retrieved source. Labels are read leniently (`[s2]` is `S2`) and counted once. `answerable: false`, or nothing kept, abstains with `not_in_sources`. The result holds the kept sentences with their cited hits, the dropped count, and whether a repair was made. Logs carry counts only.
+- Prompts `rag/answer` v1 and `rag/answer_repair` v1, both in `REQUIRED`, so the API does not start without them.
+- Verified:
+  - 25 unit tests with the fake chat client: the exact messages, schema, tier, token limit and ledger row; escaping and clipping; kept sentences in order with their sources; a bad citation, a mixed one, no citations and empty text each drop the sentence; lenient labels; nothing left and `answerable: false` abstain; no call when abstaining early; a repair after invalid JSON and after each broken shape (too many sentences, too many citations, a missing field, a truncated reply); the repair's problems without values and capped at 10; `ValidationFailed` after exactly one repair; a fence needing no repair; no repair on a provider error; logs without text.
+  - 36 mutations, 35 caught. The survivor showed two arguments that did nothing, now removed.
+  - An opt-in Ollama test for the answer step, run once here against a stub OpenAI-compatible server to check the test itself.
+  - `make check`: 367 unit tests. `make test-int`: 204 pass, 7 skipped (Ollama and the reranker model).
+- Not verified: the prompt with a real model; slice 8 persists citations and wires the steps into a chat turn.
 
 ### 2026-12-22 · M2 slice 6 (reranker and abstention)
 
