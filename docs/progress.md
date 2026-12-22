@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 5 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 6 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,31 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-22 · M2 slice 6 (reranker and abstention)
+
+- Owner decision: `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (multilingual) through `onnxruntime` and `tokenizers`, no PyTorch. ADR 0010 holds the choice, the measurements and the deviations from the spec.
+- `deploy/models/fetch.py` and `deploy/models/rerank.json`: download at a full commit hash, check each file's sha256, keep files that already match, and delete a mismatch and fail. Standard library only. `make models` fetches into `models/rerank` (ignored by git). The image build fetches into `/app/models/rerank`, in its own layer. The model file is the repository's 8-bit AVX2 ONNX export (118 MB) and its `tokenizer.json`.
+- `llm/rerank.py`: `CrossEncoder` loads the tokenizer (truncation longest-first at 512 tokens, the model's padding token) and an ONNX session on N threads, and checks the model's inputs. It scores pairs 4 at a time with the memory pattern off. Scores are raw logits. Runtime errors are re-raised as `RerankError` without their message (it can quote text), and a wrong count or a non-finite score is an error too. `LocalReranker` runs it on one dedicated thread. A new import contract: only `llm.rerank` imports onnxruntime or tokenizers.
+- `lotse.llm` sets `ORT_DISABLE_TELEMETRY=1` before onnxruntime loads, and the image sets it too: by default onnxruntime 1.32 tried to reach Microsoft's telemetry endpoint (`docs/what-broke.md`).
+- The API loads the reranker at startup when `LOTSE_RERANK_MODEL_DIR` is set and refuses to start if a file is missing or broken. Without it, no reranker. Closed on shutdown.
+- `rag.service.rerank(reranker, query, hits, keep=6, candidates=10, budget_seconds=2.5)`: scores the first `candidates` fused hits and keeps the best `keep`, stable on ties. It never fails: no reranker, an error, a wrong count or the budget running out keep the fused order, with the reason in `fallback` and in a log line without text. `abstain_reason(reranked, threshold)`: `no_candidates` when nothing was found, `low_score` when a threshold is set and the top rerank score is under it. The threshold is unset until slice 9 calibrates it.
+- Settings `LOTSE_RAG_RERANK_KEEP` (6), `_CANDIDATES` (10, at least `KEEP`), `_SECONDS` (2.5), `LOTSE_RAG_ABSTAIN_THRESHOLD` (unset), `LOTSE_RERANK_MODEL_DIR`, `_THREADS` (2) and `_MAX_TOKENS` (512), all in `.env.example`.
+- Verified, unit tests:
+  - 18 tests for the encoder, on tiny ONNX models built in the test: padding, type ids, truncation, a long question, groups of 4 padded per group, the padding token, bad inputs, wrong counts, wrapped errors, a non-finite score, the off-loop thread, and telemetry off.
+  - 15 tests for the fetch script.
+  - 15 tests for rerank and abstention with the fake reranker.
+  - Settings and startup tests.
+- Verified with the real model:
+  - 4 integration tests: German, English, an English question finding a German passage, and 30 long passages in one call. They run in CI after `make models`.
+  - The CI image step: the model in the built image ranks a German pair, and onnxruntime logs no telemetry warning even with the image's variable removed. Without `lotse.llm`, the same grep finds the warning.
+  - In the image, with 2 threads: about 0.16 s per 512-token pair, and memory levels out at 658 MiB over 10 varied requests.
+- Verified, gate: 28 mutations, 26 caught. The 2 survivors are equivalent, since `keep` is at most `candidates`. `make check`: 342 unit tests. `make test-int`: 208 pass and 2 are skipped with the model; without it, 204 pass and 6 are skipped. `make audit` is clean, gitleaks is clean on the tree and the history, and actionlint passes.
+- Not verified:
+  - The reranker on the demo node.
+  - The chart memory limit, which is slice 10.
+  - Any caller, which is slice 8.
+  - The quality gain, which is slice 9.
 
 ### 2026-12-22 · M2 slice 5 (retrieval modes and query rewrite)
 

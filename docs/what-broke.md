@@ -2,6 +2,18 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-22 · M2 slice 6
+
+**onnxruntime sends telemetry to Microsoft by default.** onnxruntime 1.32 on Linux bundles Microsoft's 1DS telemetry client. In the image, loading a model printed "Failed to persist telemetry device ID", and strace showed three threads resolving `mobile.events.data.microsoft.com`. The documented `onnxruntime.disable_telemetry_events()` did not stop it. Only `ORT_DISABLE_TELEMETRY=1`, set before the library loads, did: no network system calls at all. On this host, outside the container, nothing was printed or sent, so it only showed in the image. Fix: `lotse.llm` sets the variable before anything imports onnxruntime (only `llm.rerank` may, by import contract), and the image sets it too. A unit test and a CI image step check it; the step runs without the image's variable, so it tests the code path.
+
+**Memory grew from one request to the next.** With onnxruntime's default memory pattern, a second batch of the same 12 pairs took resident memory from 841 to 1,242 MiB, and varied batch shapes kept it growing. Fix: memory pattern off, and pairs run 4 at a time. Over 10 varied requests memory now levels out at 658 MiB, at the same speed. Measured, not assumed: freeing the tokenizer's parse buffers (`malloc_trim`) returned nothing, so its 280 MiB is the model's vocabulary.
+
+**The rerank budget would always have run out.** The first defaults scored every fused hit in 1 s, the spec's 250 ms with room to spare. Measured on the real model: about 0.16 s per 512-token pair on two threads, so 30 chunks take 4 s. Fix: score the first 10 (`LOTSE_RAG_RERANK_CANDIDATES`) within 2.5 s (ADR 0010).
+
+**A mutant survived because of my shell.** Removing the line that sets `ORT_DISABLE_TELEMETRY` passed the tests: the strace session had exported the variable, and the test runner inherited it. Re-run with the variable unset, the mutant failed. CI starts with a clean environment.
+
+**tokenizers 1.0 changed its API.** `uv add tokenizers` picked 1.0.0 (released a week earlier), whose truncation and padding calls differ from 0.x. Fix: `tokenizers>=0.23.3,<1` until an upgrade is checked.
+
 ## 2026-12-22 · M2 slice 5
 
 **A gateway test failed about one run in four, since slice 3.** `test_gateway_opens_the_breaker_and_skips_the_provider` moved the fake clock exactly 30 s past the moment the breaker opened. That moment came after retry waits with real random jitter, so the clock held an uneven float, and `(opened + 30) - opened` came out just under 30 in about a quarter of runs (a simulation of 100,000 runs: 25,158). The breaker stayed open and the test failed. Fix: the test moves 31 s; the exact 30 s boundary stays tested on the breaker alone, with round numbers. Consequence: slice 3 reported 21 mutations caught, but one of them (a tier with an empty list of models accepted by the settings) had been caught only by this flake. All 21 were re-run with the fixed test; that one survived, and a new test now catches it.

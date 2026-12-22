@@ -86,7 +86,7 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 | ~~3~~ | ~~Gateway~~ | Done 2026-12-21 (see `docs/progress.md`, ADR 0009); not yet run against a real chat model |
 | ~~4~~ | ~~Versioned prompts~~ | Done 2026-12-22 (see `docs/progress.md`) |
 | ~~5~~ | ~~Retrieval: modes and query rewrite~~ | Done 2026-12-22 (see `docs/progress.md`). The search query stayed in `documents.service` instead of moving to `rag` (AGENTS.md: modules meet through `service.py`, never through each other's tables) |
-| 6 | Reranker on CPU, fused order when it fails; abstention threshold | Unit tests with a fake reranker; one check with the real model |
+| ~~6~~ | ~~Reranker on CPU, fused order when it fails; abstention threshold~~ | Done 2026-12-22 (see `docs/progress.md`, ADR 0010). Reranks 10 candidates in 2.5 s, not 30 in 250 ms as the spec says: out of reach on two vCPUs |
 | 7 | Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention | Unit tests with the fake chat client: a bad citation drops its sentence, nothing left abstains, repair once, then `ValidationFailed` |
 | 8 | Chat API: threads, history with citations, sending a message as SSE through a Redis stream with resumable event ids, `Idempotency-Key` on the POST, feedback | Integration tests: a full turn with fake models, resume with `Last-Event-ID`, a replayed key, another user's thread answers 404 |
 | 9 | Golden set and evaluation: synthetic corpus, 80 questions per demo tenant, recall at 6, MRR, citation validity, faithfulness, abstention accuracy, injection resistance, cost, latency, for the four modes | The exit gate: baseline and ablation table in `evals/baselines/` |
@@ -94,7 +94,6 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 
 Owner decisions needed before the slice that uses them:
 
-- Slice 6: the reranker model and library. Hugging Face is not reachable from the build session, so the model would be fetched on the owner's machine or in the image build.
 - Slice 9: the baseline needs real models. The build session cannot download Ollama models, so it runs on the owner's machine or against a hosted endpoint.
 
 Notes:
@@ -112,6 +111,14 @@ Notes:
 - The query rewrite is not called by anything yet: the chat turn (slice 8) calls `rag.service.rewrite` with `rag_history_turns` and `rag_rewrite_seconds`, then `retrieve`. Measure the rewrite on Ollama and set `LOTSE_RAG_REWRITE_SECONDS` from it; 3 s is a guess.
 - A rewrite that times out while its ledger row is being written loses that row (the call cost nothing on Ollama). If hosted models come back, write the row outside the timeout.
 - A "turn" for the rewrite is one message, user or assistant, so 4 turns are two exchanges. The spec does not say; the golden set's follow-up questions (slice 9) will show whether 4 is enough.
+- Slice 10: the reranker needs about 650 MiB in the API process (ADR 0010). Raise the chart's API memory limit from 512Mi to about 1.25Gi and set `LOTSE_RERANK_MODEL_DIR=/app/models/rerank`, or leave it unset and run without a reranker. Check the whole node still fits in 4 GiB.
+- Measure the reranker on the demo node (a t3.medium) and set `LOTSE_RAG_RERANK_CANDIDATES` and `LOTSE_RAG_RERANK_SECONDS` from it; the defaults come from a 4-core build machine. Slice 9's ablation shows whether 10 candidates are worth it.
+- `LOTSE_RAG_ABSTAIN_THRESHOLD` is unset: no abstention on a low score yet. Calibrate it on the golden set's unanswerable questions (slice 9); it is a logit, not a probability.
+- The reranker is not called by anything yet: the chat turn (slice 8) calls `rag.service.rerank` with the settings above, then `abstain_reason`.
+- A reranker batch that times out keeps its thread until it finishes, so the next request waits behind it. Under concurrent chat turns, consider cancelling between groups of `RUN_PAIRS`.
+- `tokenizers` is held below 1.0 (1.0.0 of 2026-12-15 changed its API) and brings `huggingface-hub` along unused. Upgrade with a check of `enable_truncation`, `enable_padding` and `encode_batch`.
+- The image uses the AVX2 model file. If the node has VNNI (most Cascade Lake and newer Xeons), `onnx/model_qint8_avx512_vnni.onnx` was 40 % faster here; Graviton needs `model_qint8_arm64.onnx`. Changing it is a manifest change (path and sha256).
+- The local Hugging Face hosts (`huggingface.co`, `us.aws.cdn.hf.co`) are allowed in the build session's cloud environment `portfolio-projects`, which serves both repositories. CI on GitHub reaches them directly.
 - Embeddings do not go through the gateway and write no ledger row. Spec section 9 lists an `embed` tier in the ledger; decide in M7 (budgets) whether embedding calls are accounted.
 
 ## Repo housekeeping (repository settings, owner only)
