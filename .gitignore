@@ -8,6 +8,9 @@
 kubeconfig*
 secrets*.y*ml
 
+# Downloaded models (make models); deploy/models holds the manifest and is committed
+/models/
+
 # Python
 __pycache__/
 *.py[cod]

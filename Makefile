@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup check fmt audit test test-int up down migrate seed run worker
+.PHONY: help setup check fmt audit test test-int up down migrate seed run worker models
 
 help:  ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -26,6 +26,9 @@ test-int:  ## Integration and isolation tests (need the local stack: make up)
 	uv run pytest backend/tests/integration backend/tests/isolation
 
 test: check test-int  ## Everything
+
+models:  ## Download the reranker model at its pinned revision into models/rerank (checked by sha256)
+	python3 deploy/models/fetch.py deploy/models/rerank.json models/rerank
 
 up:  ## Start Postgres, Redis, the object store and Keycloak; create the bucket
 	docker compose up -d --wait
