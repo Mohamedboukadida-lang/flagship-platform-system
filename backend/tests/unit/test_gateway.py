@@ -112,6 +112,11 @@ def test_settings_reject_a_missing_tier() -> None:
         make_settings(llm_tiers=partial)
 
 
+def test_settings_reject_a_tier_with_an_empty_list() -> None:
+    with pytest.raises(ValidationError, match="'cheap' has no model"):
+        make_settings(llm_tiers={**DEFAULT_TIERS, "cheap": []})
+
+
 def test_settings_accept_a_second_provider() -> None:
     settings = make_settings(
         llm_providers={
@@ -479,7 +484,10 @@ async def test_gateway_opens_the_breaker_and_skips_the_provider() -> None:
     assert (await rig.gateway.complete(CTX, request())).text == "hosted"
     assert len(local.calls) == 15  # skipped while open
 
-    rig.clock.now += 30  # half-open: one trial, which succeeds
+    # Past the cooldown: one trial, which succeeds. Not exactly 30 s: the retry waits moved
+    # the clock by jittered amounts, and opened_at + 30 - opened_at can come out below 30.
+    # The exact boundary is tested on the breaker alone, with round numbers.
+    rig.clock.now += 31
     assert (await rig.gateway.complete(CTX, request())).text == "local"
     assert rig.gateway.breaker("local").state == "closed"
 
