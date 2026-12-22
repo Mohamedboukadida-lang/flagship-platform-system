@@ -49,6 +49,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - Role passwords are set once, when the Postgres volume is first created. Changing them in `.env` afterwards does nothing.
 - `make setup` copies `.env.example` only when `.env` is missing. After pulling a change that adds variables (the `LOTSE_S3_*` ones, for example), copy the new lines yourself or `make up` fails.
 - Object keys go through `storage.object_key(tenant_id, ...)`. Never build a key by hand: every storage call checks the tenant prefix.
+- Never edit a prompt file in `prompts/` once it is on `main`: add `vN+1.md`. The highest version is live, and the hash in old ledger rows and baselines must keep meaning the text it was made from. A module that starts using a prompt adds its name to `REQUIRED` in `llm/prompts.py`.
 - `ruff format` reformats Python blocks in Markdown; `docs/` is excluded for that reason.
 - The API is served under `LOTSE_API_PREFIX` (`/api` in the cluster, empty locally). `/healthz` and `/readyz` always exist without the prefix.
 

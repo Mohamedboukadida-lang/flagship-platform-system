@@ -84,7 +84,7 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 | ~~1~~ | ~~Chat schema~~ | Done 2026-12-21 (see `docs/progress.md`) |
 | ~~2~~ | ~~Chat model client~~ | Done 2026-12-21 (see `docs/progress.md`); not yet run against a real chat model |
 | ~~3~~ | ~~Gateway~~ | Done 2026-12-21 (see `docs/progress.md`, ADR 0009); not yet run against a real chat model |
-| 4 | Versioned prompts: `prompts/<module>/<name>/vN.md`, loaded with a content hash | Unit tests: the hash follows the content; a missing prompt fails at startup |
+| ~~4~~ | ~~Versioned prompts~~ | Done 2026-12-22 (see `docs/progress.md`) |
 | 5 | `modules/rag` retrieval: the slice 9 search moves here (its isolation tests stay), modes keyword, vector and hybrid, query rewrite from the last 4 turns on the cheap tier, raw question on failure | Isolation tests green after the move; unit tests for the rewrite and its fallback |
 | 6 | Reranker on CPU, fused order when it fails; abstention threshold | Unit tests with a fake reranker; one check with the real model |
 | 7 | Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention | Unit tests with the fake chat client: a bad citation drops its sentence, nothing left abstains, repair once, then `ValidationFailed` |
@@ -106,6 +106,9 @@ Notes:
 - The chat client was never run against a real model. Once with Ollama: `ollama pull qwen2.5:3b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:3b uv run pytest backend/tests/integration/test_ollama.py`. Whether an endpoint enforces `response_format` with a JSON schema varies; slice 7 validates the text either way.
 - Every tier runs on Ollama (ADR 0009), so a tier has no real fallback: all targets share one provider and one breaker. Add a second provider to a tier's list to get one.
 - The gateway is not wired into the API or the worker yet: building the clients from settings and closing them on shutdown comes with its first caller (slice 5 or 8). The gateway sets no span attributes yet; the ledger row carries the trace id.
+- Nothing stops an edit to a published prompt file except review (AGENTS.md hazard). If it happens, consider a CI check that compares each `vN.md` with its hash on `main`.
+- `rag/rewrite` v1 was written before slice 5 and never run against a model; slice 5 may replace it with v2 after its first tests.
+- The worker loads no prompts yet: it calls no chat model. Load them in the worker when a job first does (M6 agents, or a rewrite job).
 - Embeddings do not go through the gateway and write no ledger row. Spec section 9 lists an `embed` tier in the ledger; decide in M7 (budgets) whether embedding calls are accounted.
 
 ## Repo housekeeping (repository settings, owner only)

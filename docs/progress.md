@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 3 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 4 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,15 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-22 · M2 slice 4 (versioned prompts)
+
+- `llm/prompts.py`: `Prompts.load(root)` reads `prompts/<module>/<name>/vN.md` once, at startup. Each version becomes a `Prompt` (name, version, text, hash); `get(name)` returns the highest version, `get(name, version)` an older one, `by_hash()` finds the version behind a ledger row. The text is the file with line endings unified and outer whitespace removed, and the hash is its sha256, so it changes with the content and with nothing else (a Windows checkout gives the same hash).
+- Loading fails, with the path in the message, on: a missing directory, a file outside the layout (`v01.md`, `latest.md`, a deeper folder, upper case or hyphens in a name), an empty prompt, a file that is not UTF-8, or a name in `REQUIRED` without a file. Hidden files are skipped.
+- The API loads the prompts first thing in its lifespan, before opening any connection, so a deployment without them never serves. Setting `LOTSE_PROMPTS_DIR`, default `prompts` relative to the working directory (`/app` in the image). The image now ships `prompts/`, and CI checks that the built image loads every required prompt.
+- First prompt: `prompts/rag/rewrite/v1.md`, the query rewrite for slice 5. It treats the conversation as data, keeps the user's terms and language, adds nothing, and answers with the query only.
+- AGENTS.md: published prompt files are never edited; a change is a new version.
+- Verified: 24 new unit tests (the hash against sha256, content changes change it, line endings and outer whitespace do not, highest version live, unknown name or version, the missing-prompt message, the bad layouts, hidden files, non-UTF-8, a duplicate version, the API refusing to start without `rag/rewrite`). An integration test: the app starts with the repository's prompts. 16 mutations each fail a test; one survivor showed a redundant directory check, now folded into the file check. The image built locally loads its prompts and fails on a missing directory. actionlint passes. `make check`: 271 unit tests; 192 integration and isolation tests pass, 2 skipped (the Ollama tests). Not verified: the rewrite prompt with a model.
 
 ### 2026-12-21 · M2 slice 3 (gateway)
 
