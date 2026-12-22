@@ -12,6 +12,7 @@ dependencies = [
     "boto3>=1.40",
     "fastapi>=0.165.0,<1",
     "httpx>=0.28.1,<1",
+    "onnxruntime>=1.32.0",
     "opentelemetry-exporter-otlp-proto-http>=1.28",
     "opentelemetry-instrumentation-fastapi>=0.49b0",
     "opentelemetry-sdk>=1.28",
@@ -21,6 +22,7 @@ dependencies = [
     "pypdf>=7.3.1,<8",
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.1.9,<2.2",
+    "tokenizers>=0.23.3,<1",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -29,6 +31,7 @@ dev = [
     "boto3-stubs[s3]>=1.40",
     "import-linter>=2.17",
     "mypy>=1.13",
+    "onnx>=1.23.2,<1.24",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "ruff>=0.17.6",
@@ -65,6 +68,10 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = "asyncpg.*"   # ships no type information
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "onnxruntime.*"   # ships no type information
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -112,4 +119,12 @@ type = "forbidden"
 source_modules = ["lotse"]
 forbidden_modules = ["httpx"]
 ignore_imports = ["lotse.llm.client -> httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "only llm.rerank runs local models"
+type = "forbidden"
+source_modules = ["lotse"]
+forbidden_modules = ["onnxruntime", "tokenizers"]
+ignore_imports = ["lotse.llm.rerank -> onnxruntime", "lotse.llm.rerank -> tokenizers"]
 allow_indirect_imports = true

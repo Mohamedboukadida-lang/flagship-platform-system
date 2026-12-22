@@ -1,7 +1,8 @@
-"""Retrieval for document questions (spec section 10): query rewrite, then search.
+"""Retrieval for document questions (spec section 10): query rewrite, search, rerank, and the
+abstention check.
 
 The search itself is `documents.service.search`, which owns the tables it reads; this module
-decides what to search for and how. Reranking (slice 6) and answering (slice 7) follow.
+decides what to search for, how, and which hits are good enough. Answering is slice 7.
 """
 
 import asyncio
@@ -18,6 +19,7 @@ from lotse.llm.client import Message, ProviderError
 from lotse.llm.embeddings import Embeddings
 from lotse.llm.gateway import CallContext, Gateway, LLMRequest
 from lotse.llm.prompts import Prompts
+from lotse.llm.rerank import Reranker, RerankError
 from lotse.modules.documents import service as documents
 from lotse.modules.documents.service import SEARCH_K, SearchHit, SearchMode
 
@@ -131,3 +133,80 @@ async def retrieve(
     return await documents.search(
         session, principal, query, vector, mode=mode, collection_ids=collection_ids, k=k
     )
+
+
+@dataclass(frozen=True)
+class Ranked:
+    hit: SearchHit
+    rerank_score: float | None  # None when the fused order was kept
+
+
+@dataclass(frozen=True)
+class Reranked:
+    hits: list[Ranked]
+    # Why the fused order was kept, or None when the reranker ordered the hits.
+    fallback: Literal["off", "error", "timeout"] | None
+
+
+def _fused(
+    hits: Sequence[SearchHit], keep: int, fallback: Literal["off", "error", "timeout"]
+) -> Reranked:
+    return Reranked([Ranked(hit, None) for hit in hits[:keep]], fallback)
+
+
+async def rerank(
+    reranker: Reranker | None,
+    query: str,
+    hits: Sequence[SearchHit],
+    *,
+    keep: int = 6,
+    candidates: int = 10,
+    budget_seconds: float = 2.5,
+) -> Reranked:
+    """The `keep` best of the first `candidates` hits by the cross-encoder, best first.
+
+    Never fails: without a reranker, or when it errs or runs out of time, the first `keep`
+    hits in fused order. Only `candidates` are scored because the cost grows with each pair
+    (ADR 0010: about 0.16 s per 512-token pair on two CPU threads).
+    """
+    if keep > candidates:
+        raise ValueError("keep must not exceed candidates")
+    if reranker is None:
+        return _fused(hits, keep, "off")
+    pool = hits[:candidates]
+    if not pool:
+        return Reranked([], None)
+    try:
+        async with asyncio.timeout(budget_seconds):
+            scores = await reranker.score(query, [hit.content for hit in pool])
+    except TimeoutError:
+        log.warning("rerank fell back", extra={"hits": len(pool), "reason": "timeout"})
+        return _fused(hits, keep, "timeout")
+    except RerankError as exc:
+        log.warning(
+            "rerank fell back", extra={"hits": len(pool), "reason": "error", "error": str(exc)}
+        )
+        return _fused(hits, keep, "error")
+    if len(scores) != len(pool):
+        log.warning("rerank fell back", extra={"hits": len(pool), "reason": "error"})
+        return _fused(hits, keep, "error")
+    # Stable: equal scores keep the fused order.
+    order = sorted(range(len(pool)), key=lambda i: -scores[i])
+    return Reranked([Ranked(pool[i], scores[i]) for i in order[:keep]], None)
+
+
+def abstain_reason(
+    reranked: Reranked, threshold: float | None
+) -> Literal["no_candidates", "low_score"] | None:
+    """Why to answer "not in the sources" before generating, or None to go on.
+
+    Without a threshold (not calibrated yet, slice 9) or without rerank scores (the fused
+    order was kept), only an empty result abstains; the answer step's citation check still
+    abstains when nothing can be grounded.
+    """
+    if not reranked.hits:
+        return "no_candidates"
+    top = reranked.hits[0].rerank_score
+    if threshold is not None and top is not None and top < threshold:
+        return "low_score"
+    return None

@@ -5,6 +5,7 @@ do not, so retrieval tests rank sensibly without a model. Chat answers are scrip
 is a substitute for evaluation.
 """
 
+import asyncio
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -105,6 +106,28 @@ class FakeLedger:
 
     async def record(self, entry: LedgerEntry) -> None:
         self.entries.append(entry)
+
+
+@dataclass
+class FakeReranker:
+    """Scores a passage by the share of the question's words it contains. `failures` are
+    raised by the next calls, in order; `delay` makes every call that long."""
+
+    failures: list[Exception] = field(default_factory=list)
+    delay: float = 0.0
+    calls: list[tuple[str, int]] = field(default_factory=list)
+
+    async def score(self, query: str, passages: Sequence[str]) -> list[float]:
+        self.calls.append((query, len(passages)))
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.failures:
+            raise self.failures.pop(0)
+        words = set(_WORD.findall(query.lower()))
+        return [
+            len(words & set(_WORD.findall(p.lower()))) / len(words) if words else 0.0
+            for p in passages
+        ]
 
 
 def _tokens(text: str) -> int:

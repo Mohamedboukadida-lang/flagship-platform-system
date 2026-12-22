@@ -7,6 +7,7 @@ import pytest
 
 from lotse.core.resources import Resources
 from lotse.llm.prompts import REQUIRED, Prompt, PromptError, Prompts, make_prompt
+from lotse.llm.rerank import RerankError
 from lotse.settings import Settings
 
 REPO_PROMPTS = Path(__file__).resolve().parents[3] / "prompts"
@@ -162,3 +163,9 @@ async def test_the_api_does_not_start_without_its_prompts(tmp_path: Path) -> Non
     resources = Resources(settings(tmp_path))
     with pytest.raises(PromptError, match="rag/rewrite"):
         await resources.start()  # fails before any connection: db.test does not exist
+
+
+async def test_the_api_does_not_start_with_a_broken_reranker(tmp_path: Path) -> None:
+    configured = settings(REPO_PROMPTS).model_copy(update={"rerank_model_dir": tmp_path})
+    with pytest.raises(RerankError, match="not found"):
+        await Resources(configured).start()  # before any connection: db.test does not exist

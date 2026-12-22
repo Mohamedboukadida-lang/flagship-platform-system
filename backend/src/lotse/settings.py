@@ -102,6 +102,21 @@ class Settings(StorageSettings):
     # Time for the query rewrite before the raw question is used instead. The spec budgets
     # 300 ms for a hosted model; a 3B model on Ollama needs more, so measure and lower it.
     rag_rewrite_seconds: float = Field(default=3.0, gt=0, le=30)
+    # Hits kept after reranking; the fused hits the reranker scores, each about 0.16 s on two
+    # threads; and the time it gets before the fused order is kept instead. The spec's 250 ms
+    # for 30 chunks is out of reach on two vCPUs (ADR 0010); slice 9 measures the trade-off.
+    rag_rerank_keep: int = Field(default=6, ge=1, le=30)
+    rag_rerank_candidates: int = Field(default=10, ge=1, le=30)
+    rag_rerank_seconds: float = Field(default=2.5, gt=0, le=30)
+    # Lowest top rerank score (the model's logit) worth answering from. Unset: no score-based
+    # abstention until the golden set calibrates it on this model (slice 9).
+    rag_abstain_threshold: float | None = None
+
+    # Cross-encoder reranker (llm/rerank.py): a directory with model.onnx and tokenizer.json,
+    # from `make models` or the image. Unset: no reranker, the fused order stands.
+    rerank_model_dir: Path | None = None
+    rerank_threads: int = Field(default=2, ge=1, le=16)
+    rerank_max_tokens: int = Field(default=512, ge=64, le=512)
 
     # Chat models (ADR 0009). Both are JSON in the environment, e.g.
     # LOTSE_LLM_PROVIDERS='{"ollama": {"base_url": "http://ollama:11434/v1"}}'.
@@ -126,6 +141,12 @@ class Settings(StorageSettings):
                     raise ValueError(
                         f"llm_tiers: tier {tier!r} names unknown provider {target.provider!r}"
                     )
+        return self
+
+    @model_validator(mode="after")
+    def _rerank_keeps_no_more_than_it_scores(self) -> Self:
+        if self.rag_rerank_keep > self.rag_rerank_candidates:
+            raise ValueError("rag_rerank_keep must not exceed rag_rerank_candidates")
         return self
 
 

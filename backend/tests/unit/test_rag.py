@@ -13,11 +13,13 @@ from lotse.core.errors import Forbidden
 from lotse.core.ids import new_id
 from lotse.llm.client import Completion, Message, ProviderError, TransientProviderError
 from lotse.llm.embeddings import Embeddings
-from lotse.llm.fake import FakeChatClient, FakeEmbeddingClient, FakeLedger
+from lotse.llm.fake import FakeChatClient, FakeEmbeddingClient, FakeLedger, FakeReranker
 from lotse.llm.gateway import CallContext, Gateway
 from lotse.llm.prompts import Prompts
+from lotse.llm.rerank import RerankError
 from lotse.llm.tiers import TierConfig
 from lotse.modules.documents import service as documents
+from lotse.modules.documents.service import SearchHit
 from lotse.modules.rag import service
 from lotse.modules.rag.service import Turn
 from lotse.settings import DEFAULT_TIERS
@@ -181,3 +183,122 @@ async def test_search_needs_a_vector_outside_keyword_mode() -> None:
 async def test_search_rejects_an_unknown_mode() -> None:
     with pytest.raises(ValueError, match="unknown search mode"):
         await documents.search(cast(AsyncSession, None), READER, "leave", None, mode="semantic")
+
+
+# Rerank and abstention
+
+
+def hit(content: str, rank: int) -> SearchHit:
+    return SearchHit(new_id(), new_id(), "Handbook", "", content, 1 / (60 + rank), rank, None)
+
+
+HITS = [
+    hit("canteen opening hours", 1),
+    hit("parental leave lasts twelve months", 2),
+    hit("leave days for staff", 3),
+    hit("remote work", 4),
+]
+
+
+async def test_rerank_orders_by_score_and_keeps_the_best() -> None:
+    reranker = FakeReranker()
+    result = await service.rerank(reranker, "leave days staff", HITS, keep=2)
+    assert result.fallback is None
+    assert [r.hit.content for r in result.hits] == [
+        "leave days for staff",
+        "parental leave lasts twelve months",
+    ]
+    assert [r.rerank_score for r in result.hits] == [pytest.approx(1.0), pytest.approx(1 / 3)]
+    assert reranker.calls == [("leave days staff", 4)]
+
+
+async def test_only_the_first_candidates_are_scored() -> None:
+    reranker = FakeReranker()
+    result = await service.rerank(reranker, "leave days staff", HITS, keep=2, candidates=2)
+    assert reranker.calls == [("leave days staff", 2)]
+    # "leave days for staff" (fused rank 3) scores best but was never a candidate.
+    assert [r.hit for r in result.hits] == [HITS[1], HITS[0]]
+
+
+async def test_a_fallback_keeps_the_fused_hits_past_the_candidates() -> None:
+    reranker = FakeReranker(failures=[RerankError("rerank failed: Fail")])
+    result = await service.rerank(reranker, "leave", HITS, keep=2, candidates=2)
+    assert [r.hit for r in result.hits] == HITS[:2]
+    result = await service.rerank(None, "leave", HITS, keep=3, candidates=3)
+    assert [r.hit for r in result.hits] == HITS[:3]
+
+
+async def test_keep_cannot_exceed_candidates() -> None:
+    with pytest.raises(ValueError, match="keep must not exceed candidates"):
+        await service.rerank(None, "leave", HITS, keep=3, candidates=2)
+
+
+async def test_equal_scores_keep_the_fused_order() -> None:
+    result = await service.rerank(FakeReranker(), "zzz", HITS, keep=4)
+    assert [r.hit for r in result.hits] == HITS
+
+
+async def test_without_a_reranker_the_fused_order_stands() -> None:
+    result = await service.rerank(None, "leave", HITS, keep=3)
+    assert result == service.Reranked([service.Ranked(h, None) for h in HITS[:3]], "off")
+
+
+async def test_a_rerank_error_keeps_the_fused_order() -> None:
+    reranker = FakeReranker(failures=[RerankError("rerank failed: Fail")])
+    result = await service.rerank(reranker, "leave", HITS, keep=2)
+    assert result == service.Reranked([service.Ranked(h, None) for h in HITS[:2]], "error")
+
+
+async def test_a_slow_reranker_keeps_the_fused_order() -> None:
+    result = await service.rerank(FakeReranker(delay=5), "leave", HITS, budget_seconds=0.05)
+    assert result.fallback == "timeout"
+    assert [r.hit for r in result.hits] == HITS
+
+
+async def test_a_wrong_number_of_scores_keeps_the_fused_order() -> None:
+    class Short:
+        async def score(self, query: str, passages: list[str]) -> list[float]:
+            return [1.0]
+
+    result = await service.rerank(Short(), "leave", HITS, keep=2)
+    assert result.fallback == "error"
+    assert [r.hit for r in result.hits] == HITS[:2]
+
+
+async def test_nothing_to_rerank_calls_nothing() -> None:
+    reranker = FakeReranker()
+    assert await service.rerank(reranker, "leave", []) == service.Reranked([], None)
+    assert reranker.calls == []
+
+
+async def test_rerank_fallback_logs_carry_no_text(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="lotse.modules.rag.service"):
+        await service.rerank(FakeReranker(delay=5), "secret question", HITS, budget_seconds=0.01)
+    [record] = caplog.records
+    assert record.__dict__["reason"] == "timeout"
+    assert record.__dict__["hits"] == 4
+    assert "secret" not in str(record.__dict__)
+
+
+def ranked(*scores: float | None) -> service.Reranked:
+    return service.Reranked(
+        [service.Ranked(h, s) for h, s in zip(HITS, scores, strict=False)], None
+    )
+
+
+def test_no_candidates_abstain() -> None:
+    assert service.abstain_reason(service.Reranked([], None), 0.5) == "no_candidates"
+    assert service.abstain_reason(service.Reranked([], "off"), None) == "no_candidates"
+
+
+def test_a_top_score_under_the_threshold_abstains() -> None:
+    assert service.abstain_reason(ranked(0.29, 0.1), 0.3) == "low_score"
+    assert service.abstain_reason(ranked(0.3, 0.1), 0.3) is None
+
+
+def test_without_a_threshold_only_emptiness_abstains() -> None:
+    assert service.abstain_reason(ranked(0.0001), None) is None
+
+
+def test_the_fused_order_never_abstains_on_score() -> None:
+    assert service.abstain_reason(ranked(None, None), 0.9) is None

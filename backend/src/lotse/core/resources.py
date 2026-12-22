@@ -1,11 +1,14 @@
 """Process-wide clients, opened and closed by the app lifespan."""
 
+import asyncio
+
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lotse.core import db, storage
 from lotse.core.auth import TokenVerifier
 from lotse.llm.prompts import Prompts
+from lotse.llm.rerank import CrossEncoder, LocalReranker
 from lotse.settings import Settings
 
 
@@ -17,6 +20,7 @@ class Resources:
     verifier: TokenVerifier
     objects: storage.ObjectStore
     prompts: Prompts
+    reranker: LocalReranker | None = None
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -25,6 +29,15 @@ class Resources:
         settings = self.settings
         # First: a missing prompt stops startup before any connection is opened.
         self.prompts = Prompts.load(settings.prompts_dir)
+        if settings.rerank_model_dir is not None:
+            # Configured but unreadable stops startup: a silent fallback would hide it.
+            encoder = await asyncio.to_thread(
+                CrossEncoder,
+                settings.rerank_model_dir,
+                max_tokens=settings.rerank_max_tokens,
+                threads=settings.rerank_threads,
+            )
+            self.reranker = LocalReranker(encoder)
         self.verifier = TokenVerifier(
             jwks_url=settings.oidc_jwks_url,
             issuer=settings.oidc_issuer,
@@ -37,6 +50,8 @@ class Resources:
         self.platform_db = await db.PlatformDB.connect(settings.platform_database_url)
 
     async def stop(self) -> None:
+        if self.reranker is not None:
+            self.reranker.close()
         await self.platform_db.close()
         await self.redis.aclose()
         await self.engine.dispose()

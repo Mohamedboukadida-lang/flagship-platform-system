@@ -59,7 +59,10 @@ jobs:
         with:
           enable-cache: true
       - run: make setup
+      - run: make models   # pinned revision, checked by sha256
       - run: make test-int
+        env:
+          LOTSE_TEST_RERANK_MODEL_DIR: models/rerank   # the real-model checks run here
 
   security:
     name: Secret scan and dependency audit
@@ -89,6 +92,13 @@ jobs:
           docker run --rm lotse-api:ci python -c "import lotse.main"
           docker run --rm lotse-api:ci alembic -c backend/alembic.ini heads
           test "$(docker run --rm lotse-api:ci id -u)" = "10001"
+      - name: The image holds the reranker model, it ranks, and onnxruntime sends no telemetry
+        run: |
+          # Without ORT_DISABLE_TELEMETRY, onnxruntime logs a telemetry warning as it starts.
+          # The env -u run checks the variable set by lotse.llm, not only the one in the image.
+          out=$(docker run --rm lotse-api:ci env -u ORT_DISABLE_TELEMETRY python -c "from pathlib import Path; from lotse.llm.rerank import CrossEncoder; s = CrossEncoder(Path('/app/models/rerank')).score_batch('Wie viele Urlaubstage?', ['Teilzeitkräfte haben 15 Urlaubstage.', 'Die Kantine öffnet um 11:30.']); assert s[0] > s[1], s; print(s)" 2>&1)
+          echo "$out"
+          if grep -qi telemetry <<<"$out"; then exit 1; fi
       - name: The image holds every prompt the code needs
         run: |
           docker run --rm lotse-api:ci python -c "from pathlib import Path; from lotse.llm.prompts import Prompts; Prompts.load(Path(\"prompts\"))"

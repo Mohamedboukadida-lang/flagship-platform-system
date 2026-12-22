@@ -117,6 +117,11 @@ def test_settings_reject_a_tier_with_an_empty_list() -> None:
         make_settings(llm_tiers={**DEFAULT_TIERS, "cheap": []})
 
 
+def test_settings_reject_a_rerank_keep_above_candidates() -> None:
+    with pytest.raises(ValidationError, match="rag_rerank_keep"):
+        make_settings(rag_rerank_keep=8, rag_rerank_candidates=6)
+
+
 def test_settings_accept_a_second_provider() -> None:
     settings = make_settings(
         llm_providers={

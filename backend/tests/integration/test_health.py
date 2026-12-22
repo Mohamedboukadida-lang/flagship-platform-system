@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import httpx
 from fastapi import FastAPI
 
@@ -5,6 +7,7 @@ from lotse.llm.prompts import REQUIRED
 from lotse.main import create_app
 
 from ..conftest import Jwks, make_settings
+from ..unit.test_rerank import write_model, write_tokenizer
 
 
 async def _get(app: FastAPI, path: str) -> httpx.Response:
@@ -46,3 +49,17 @@ async def test_the_app_starts_with_the_repository_prompts(app: FastAPI) -> None:
     prompts = app.state.resources.prompts
     assert set(REQUIRED) <= prompts.names()
     assert prompts.get("rag/rewrite").version >= 1
+
+
+async def test_the_app_loads_a_configured_reranker(jwks: Jwks, tmp_path: Path) -> None:
+    write_tokenizer(tmp_path)
+    write_model(tmp_path)
+    app = create_app(make_settings(jwks, rerank_model_dir=tmp_path))
+    async with app.router.lifespan_context(app):
+        reranker = app.state.resources.reranker
+        assert reranker is not None
+        assert len(await reranker.score("leave", ["staff", "leave days"])) == 2
+
+
+async def test_without_a_model_the_app_has_no_reranker(app: FastAPI) -> None:
+    assert app.state.resources.reranker is None

@@ -8,4 +8,5 @@
 !backend/alembic
 !backend/logging.json
 !prompts
+!deploy/models
 **/__pycache__
