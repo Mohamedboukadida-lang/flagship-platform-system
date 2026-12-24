@@ -109,7 +109,7 @@ docs/                decisions/ (ADRs), runbooks/, progress.md, pending.md
 - Only `llm/` talks to model endpoints. Only `core/db.py` creates sessions. Enforced by import-linter contracts in `pyproject.toml` (for `llm/`: only `llm/client.py` may import httpx).
 - Every table carries `tenant_id` with a forced row-level security policy named `tenant_isolation`, except `tenants` and the platform tables listed in spec section 5. Platform tables get no grant to `lotse_app`; they are reached through `SECURITY DEFINER` functions granted to `lotse_platform` (ADR 0002). A new tenant table ships with its policy and an isolation test in the same change.
 - Tenant context is set in exactly one place (the tenant session factory), transaction-local.
-- The API never does slow work: anything over a few seconds becomes a job. Jobs are at-least-once, so every handler is idempotent.
+- The API never does slow work: anything over a few seconds becomes a job. Jobs are at-least-once, so every handler is idempotent. One exception: a chat turn runs as a background task in the API and streams through Redis (ADR 0011).
 - PostgreSQL is the only source of truth. Redis is disposable.
 - Logs are JSON on stdout and carry ids and counts, never content: no tokens, query strings, bodies, prompts or answers. Pass fields with `extra=`; `core/logging.py` adds `request_id` and `trace_id`.
 - Primary keys are UUIDv7 from the application. Timestamps are `timestamptz` in UTC.

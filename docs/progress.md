@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 7 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 8 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,30 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-24 · M2 slice 8 (chat API)
+
+- Endpoints, all with `chat:use`:
+  - `POST /v1/chat/threads` (201) and `GET /v1/chat/threads` (the caller's own, most recently active first, with an opaque cursor).
+  - `POST /v1/chat/threads/{id}/messages`: the answer as server-sent events.
+  - `GET /v1/chat/threads/{id}/messages`: history, oldest first, with citations.
+  - `POST /v1/messages/{id}/feedback` (204).
+  - Both POSTs that create something require an `Idempotency-Key` (8 to 128 characters). Another user's thread, in this tenant or another, answers 404 on every endpoint.
+- The turn runs as a background task in the API (ADR 0011):
+  - history (the last `rag_history_turns` messages), rewrite, retrieve, rerank, then answer with the rewritten query, so a follow-up keeps its context;
+  - then the assistant message, its `meta` (abstention reason, sentence and drop counts, repair, hit and source counts, rewrite and rerank fallbacks) and the citation rows, in one transaction;
+  - then `token` events (one per sentence), `citations` and `done` on the Redis stream `chat:turn:<id>`, after `status` events for retrieving and generating.
+  - A failure ends the stream with `error` (a problem object without the provider's message) and stores no answer. So do a turn over `chat_turn_seconds` (`turn_timeout`) and a shutdown after `chat_drain_seconds` (`turn_interrupted`). With no sources, the turn stores a fixed abstention reply without a model call.
+- Resume: the same POST with the same key and `Last-Event-ID` sends the events after it; without `Last-Event-ID`, a replay sends the first response again. A replay never starts a second turn. The same key with another body answers 409; a replay that arrives before the first request stored its message answers 409 ("in progress"); a key whose request failed is released. A replay whose stream expired gets one `stream_lost` error at once.
+- History shows a citation only while its document stays readable (`documents.service.readable_titles`, through `collection_access`): restricting a collection hides the citation, not the text.
+- Feedback: up or down with a comment of up to 2,000 characters, on an answer in the caller's thread. One row per user and answer, a repeat replaces it. New table `feedback` (migration 0007) with forced RLS; the app role may update but not delete.
+- Smaller changes: `SearchHit` carries `collection_id` and `version`. The query rewrite escapes `<conversation>` and `<question>` tags (slice 7 finding). `core/events.py` (streams) and `core/idempotency.py` (keys). Resources builds the gateway, embeddings and model clients and closes them on shutdown. The chat routes commit before they respond. The database engine hides statement values in errors.
+- Verified:
+  - 25 chat API integration tests with fake models against Postgres and Redis: a full turn (event order and ids, message, `meta`, citation rows with version, ledger row, trace ids); history with readable citations; a follow-up's rewrite sees the last four messages oldest first and the answer gets the rewritten query; resume with `Last-Event-ID` and a whole replay, no second answer; 409 for another body, for a key in flight, and on thread creation; one key on two threads is two requests; another user's and another tenant's thread is 404 on every endpoint; a refused message releases its key; a provider error and an invalid reply twice end in `error` with no answer stored; abstention without a model call; a lost stream; feedback replaced and refused on a question; thread pages and a bad cursor; a turn over its time limit; shutdown cancelling a slow turn and letting a quick one finish; a failed commit is reported as 500, not success, and frees its key.
+  - 20 event stream and idempotency tests against Redis, 2 new isolation tests and 8 parametrized cases for `feedback`, 1 for the search hit's version, 1 for the rewrite escaping, 1 for hidden statement values.
+  - Mutation testing, 70 mutants: 8 on the migration, 19 on streams and keys, 3 on the rewrite escaping, 40 on the chat module and its wiring. Of the 13 survivors, 9 led to 7 new tests and 1 strengthened one: history order and limit, citation version, the in-flight 409, one key on two threads, two failing-commit tests for the session scope, the shutdown wait, and the timing of a stream's silence. Two showed checks in the replay lookup that repeated the key's scope, now removed. Two are equivalent (one rewrote the same expression; `titles.get` behind an `in` check). One mutant, removing the lost-stream check, hangs the test until its 195 s idle limit instead of failing fast.
+  - `make check`: 368 unit tests. `make test-int`: 258 pass, 7 skipped (Ollama and the reranker model).
+- Not verified: a turn with real models; the stream through the cluster's ingress (buffering, timeouts); behaviour under concurrent turns on one thread.
 
 ### 2026-12-22 · M2 slice 7 (answer with validated citations)
 

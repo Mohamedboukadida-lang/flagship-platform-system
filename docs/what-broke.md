@@ -2,6 +2,16 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-24 · M2 slice 8
+
+**The session dependency commits after the response is sent.** In the pinned FastAPI, a dependency with `yield` defaults to the "request" scope: its code after `yield`, here the commit, runs once the response is already sent. A client could get 201 for a row whose commit then failed, and a request sent right after the response could miss the row. Found by a mutant that survived the chat tests. The in-memory test transport waits for the whole app, so the order is invisible to it. A deferred constraint trigger that fails at commit time shows it. Fix in the chat router: `Depends(tenant_session, scope="function")`, and the POSTs that claim an idempotency key run their own transaction, so a failed commit also frees the key. The documents and tenancy routers still use the default; see `docs/pending.md`.
+
+**Database errors carried the statement's values.** SQLAlchemy puts a failed statement's parameters into the error text, and errors are logged. With chat, those values are the user's messages. Fix: `hide_parameters=True` on the engine. asyncpg's own message can still quote a value it could not encode, but only a wrong type in our code causes that.
+
+**A mutation cleanup threw away uncommitted work.** To undo a hand-applied mutant in `core/resources.py` I ran `git checkout` on the file. That also reverted the uncommitted wiring in it. It was re-applied from the session's own edits and checked by mypy and the full suite. Fix: mutants go through the script that restores the file it changed. A hand-applied one gets a copy first, and `git checkout` is never the undo.
+
+**A mutation that removed a loop body broke the file, not a test.** Deleting the only line in a `for` block is a syntax error, so pytest failed to collect: an error, not a caught mutant. Fix: such mutants remove the whole loop.
+
 ## 2026-12-22 · M2 slice 6
 
 **onnxruntime sends telemetry to Microsoft by default.** onnxruntime 1.32 on Linux bundles Microsoft's 1DS telemetry client. In the image, loading a model printed "Failed to persist telemetry device ID", and strace showed three threads resolving `mobile.events.data.microsoft.com`. The documented `onnxruntime.disable_telemetry_events()` did not stop it. Only `ORT_DISABLE_TELEMETRY=1`, set before the library loads, did: no network system calls at all. On this host, outside the container, nothing was printed or sent, so it only showed in the image. Fix: `lotse.llm` sets the variable before anything imports onnxruntime (only `llm.rerank` may, by import contract), and the image sets it too. A unit test and a CI image step check it; the step runs without the image's variable, so it tests the code path.

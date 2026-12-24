@@ -88,7 +88,7 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 | ~~5~~ | ~~Retrieval: modes and query rewrite~~ | Done 2026-12-22 (see `docs/progress.md`). The search query stayed in `documents.service` instead of moving to `rag` (AGENTS.md: modules meet through `service.py`, never through each other's tables) |
 | ~~6~~ | ~~Reranker on CPU, fused order when it fails; abstention threshold~~ | Done 2026-12-22 (see `docs/progress.md`, ADR 0010). Reranks 10 candidates in 2.5 s, not 30 in 250 ms as the spec says: out of reach on two vCPUs |
 | ~~7~~ | ~~Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention~~ | Done 2026-12-22 (see `docs/progress.md`); not yet run against a real chat model |
-| 8 | Chat API: threads, history with citations, sending a message as SSE through a Redis stream with resumable event ids, `Idempotency-Key` on the POST, feedback | Integration tests: a full turn with fake models, resume with `Last-Event-ID`, a replayed key, another user's thread answers 404 |
+| ~~8~~ | ~~Chat API: threads, history with citations, SSE through a Redis stream with resumable event ids, `Idempotency-Key`, feedback~~ | Done 2026-12-24 (see `docs/progress.md`, ADR 0011); not yet run against real models |
 | 9 | Golden set and evaluation: synthetic corpus, 80 questions per demo tenant, recall at 6, MRR, citation validity, faithfulness, abstention accuracy, injection resistance, cost, latency, for the four modes | The exit gate: baseline and ablation table in `evals/baselines/` |
 | 10 | Deploy pieces: model endpoints and API key in the chart and the secret; ADRs (pgvector and full text in Postgres; validated JSON before display) | `helm lint`, render; ADRs written |
 
@@ -104,27 +104,37 @@ Notes:
 - The chat client has no streaming: answers are validated JSON before display (spec section 10). Add `stream` only if the line-based format becomes necessary.
 - The chat client was never run against a real model. Once with Ollama: `ollama pull qwen2.5:3b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:3b uv run pytest backend/tests/integration/test_ollama.py`. Whether an endpoint enforces `response_format` with a JSON schema varies; slice 7 validates the text either way.
 - Every tier runs on Ollama (ADR 0009), so a tier has no real fallback: all targets share one provider and one breaker. Add a second provider to a tier's list to get one.
-- The gateway is not wired into the API or the worker yet: building the clients from settings and closing them on shutdown comes with its first caller (slice 5 or 8). The gateway sets no span attributes yet; the ledger row carries the trace id.
+- The gateway and embeddings are wired into the API (`core/resources.py`), not the worker, which calls no chat model yet. The gateway sets no span attributes yet; the ledger row carries the trace id.
 - Nothing stops an edit to a published prompt file except review (AGENTS.md hazard). If it happens, consider a CI check that compares each `vN.md` with its hash on `main`.
 - `rag/rewrite` v1 was written before slice 5 and never run against a model; slice 5 may replace it with v2 after its first tests.
 - The worker loads no prompts yet: it calls no chat model. Load them in the worker when a job first does (M6 agents, or a rewrite job).
-- The query rewrite is not called by anything yet: the chat turn (slice 8) calls `rag.service.rewrite` with `rag_history_turns` and `rag_rewrite_seconds`, then `retrieve`. Measure the rewrite on Ollama and set `LOTSE_RAG_REWRITE_SECONDS` from it; 3 s is a guess.
+- Measure the query rewrite on Ollama and set `LOTSE_RAG_REWRITE_SECONDS` from it; 3 s is a guess.
 - A rewrite that times out while its ledger row is being written loses that row (the call cost nothing on Ollama). If hosted models come back, write the row outside the timeout.
 - A "turn" for the rewrite is one message, user or assistant, so 4 turns are two exchanges. The spec does not say; the golden set's follow-up questions (slice 9) will show whether 4 is enough.
 - Slice 10: the reranker needs about 650 MiB in the API process (ADR 0010). Raise the chart's API memory limit from 512Mi to about 1.25Gi and set `LOTSE_RERANK_MODEL_DIR=/app/models/rerank`, or leave it unset and run without a reranker. Check the whole node still fits in 4 GiB.
 - Measure the reranker on the demo node (a t3.medium) and set `LOTSE_RAG_RERANK_CANDIDATES` and `LOTSE_RAG_RERANK_SECONDS` from it; the defaults come from a 4-core build machine. Slice 9's ablation shows whether 10 candidates are worth it.
 - `LOTSE_RAG_ABSTAIN_THRESHOLD` is unset: no abstention on a low score yet. Calibrate it on the golden set's unanswerable questions (slice 9); it is a logit, not a probability.
-- The reranker is not called by anything yet: the chat turn (slice 8) calls `rag.service.rerank` with the settings above, then `abstain_reason`.
 - A reranker batch that times out keeps its thread until it finishes, so the next request waits behind it. Under concurrent chat turns, consider cancelling between groups of `RUN_PAIRS`.
 - `tokenizers` is held below 1.0 (1.0.0 of 2026-12-15 changed its API) and brings `huggingface-hub` along unused. Upgrade with a check of `enable_truncation`, `enable_padding` and `encode_batch`.
 - The image uses the AVX2 model file. If the node has VNNI (most Cascade Lake and newer Xeons), `onnx/model_qint8_avx512_vnni.onnx` was 40 % faster here; Graviton needs `model_qint8_arm64.onnx`. Changing it is a manifest change (path and sha256).
 - The local Hugging Face hosts (`huggingface.co`, `us.aws.cdn.hf.co`) are allowed in the build session's cloud environment `portfolio-projects`, which serves both repositories. CI on GitHub reaches them directly.
-- Slice 8: citation rows need `collection_id` and `version`, which `SearchHit` does not carry. Add them to the search query's output, in `documents.service`, when the chat turn persists citations.
-- Slice 8: `rag.service.answer` gets the question its caller passes. The spec passes the raw question, with no history, so a follow-up ("and for part-time staff?") reaches the answer model without its context. Pass the rewritten query, or both, and let the golden set's follow-up questions decide.
-- Slice 8: answer generation has no time limit of its own (the gateway's retries bound each call). The chat turn needs an overall budget, and the SSE stream needs a status event while generating.
-- The query rewrite (slice 5) does not escape `</conversation>` or `</question>` inside history or the question, unlike the answer step. Fix it with the shared wrapper from spec section 14 (`guardrails/wrap.py`) by M8 at the latest, or in slice 8 when history is wired in.
+- The chat turn passes the rewritten query to the answer step, not the raw question, so a follow-up ("and for part-time staff?") keeps its context. The spec passes the raw question. The golden set's follow-up questions (slice 9) decide; passing both is the other option.
+- The rewrite and the answer step escape their own delimiter tags. Spec section 14's shared wrapper (`guardrails/wrap.py`) should replace both by M8.
 - The answer prompt was never run against a real model: `ollama pull qwen2.5:7b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:7b uv run pytest backend/tests/integration/test_ollama.py`. Whether Ollama enforces the schema (it has a `$defs` reference) is unverified; the reply is validated either way.
 - Embeddings do not go through the gateway and write no ledger row. Spec section 9 lists an `embed` tier in the ledger; decide in M7 (budgets) whether embedding calls are accounted.
+- Chat (slice 8), not done on purpose:
+  - `done` carries no `usage`: cost per turn comes with budgets (M7). Spec section 7 lists it.
+  - No `validating` status: validation happens inside the answer step, after the reply. `token` events are whole validated sentences, not model tokens (spec section 10: validated JSON before display).
+  - No lock per thread: two messages sent at once on one thread both run, and each sees the history as it was when it started.
+  - A thread's title is what the client sends (empty by default); nothing derives it from the first question.
+  - The abstention reply is a fixed English sentence; `meta.abstained` gives the reason, for the console to say it in the user's language (M3).
+  - The turn writes no spans of its own; the user and assistant messages carry the request's trace id. Spans per stage come with the tracing step.
+  - Retrieval holds a database connection while it embeds the query (`rag.service.retrieve` takes a session). Split it if connections run short under load.
+- Chat, consequences of ADR 0011: an API restart drops running turns, and their readers get `stream_lost`. The console (M3) must then resend with a new `Idempotency-Key`, since the old key replays the dead stream. Losing Redis forgets keys, so a retry makes a second turn.
+- Answer text sits in Redis for 24 hours, in `chat:turn:*` streams. Erasure of a tenant or user (M8, spec section 14) must delete those streams too, or the lifetime must shrink.
+- Check that the stream works through the cluster's ingress (slice 10): Traefik must not buffer `text/event-stream`, and its idle timeout must exceed `LOTSE_CHAT_KEEP_ALIVE_SECONDS` (15 s). The response sends `X-Accel-Buffering: no` and `Cache-Control: no-store`.
+- The documents and tenancy routers use the session dependency's default scope, so they commit after the response is sent: a failed commit after 201 goes unnoticed by the client, and a request right after the response can miss the row. Use `Depends(tenant_session, scope="function")` there too, with a test like the chat API's failing-commit test (`docs/what-broke.md`, 2026-12-24).
+- The database driver's own error message can still quote a value it could not encode (only a wrong type in our code causes it). If that ever matters, scrub exception text in `core/logging.py`.
 
 ## Repo housekeeping (repository settings, owner only)
 
