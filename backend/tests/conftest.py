@@ -193,6 +193,38 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
         yield http
 
 
+class FailingCommits:
+    """Makes a commit that wrote to a table fail, as a lost connection would: a deferred
+    constraint trigger raises at commit time, after every statement succeeded."""
+
+    def __init__(self, admin: asyncpg.Connection) -> None:
+        self.admin, self.tables = admin, set[str]()
+
+    async def on(self, table: str) -> None:
+        await self.admin.execute(
+            f"CREATE CONSTRAINT TRIGGER fail_commit AFTER INSERT OR UPDATE ON {table} "
+            "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_commit()"
+        )
+        self.tables.add(table)
+
+    async def off(self, table: str) -> None:
+        await self.admin.execute(f"DROP TRIGGER fail_commit ON {table}")
+        self.tables.discard(table)
+
+
+@pytest.fixture
+async def failing(admin: asyncpg.Connection) -> AsyncIterator[FailingCommits]:
+    await admin.execute(
+        "CREATE FUNCTION test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS "
+        "$$ BEGIN RAISE EXCEPTION 'commit refused'; END $$"
+    )
+    commits = FailingCommits(admin)
+    yield commits
+    for table in list(commits.tables):
+        await commits.off(table)
+    await admin.execute("DROP FUNCTION test_fail_commit()")
+
+
 class World:
     """Two tenants that look alike: A has alice (admin) and adam (member), B has bob (admin)."""
 

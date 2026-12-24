@@ -28,7 +28,7 @@ from lotse.llm.tiers import TierConfig
 from lotse.main import create_app
 from lotse.modules.chat.service import ABSTENTION, stream_key
 
-from ..conftest import REDIS_URL, Jwks, World, make_settings
+from ..conftest import REDIS_URL, FailingCommits, Jwks, World, make_settings
 from ..isolation.test_search import seed
 
 LEAVE = "Full-time staff get two days of leave per month."
@@ -496,38 +496,6 @@ async def test_one_key_on_two_threads_is_two_requests(
     assert (await chat.ask(second, key=key))[-1][1] == "done"
     rows = await admin.fetch("SELECT DISTINCT thread_id FROM messages")
     assert {r["thread_id"] for r in rows} == {first, second}
-
-
-class FailingCommits:
-    """Makes a commit that wrote to a table fail, as a lost connection would: a deferred
-    constraint trigger raises at commit time, after every statement succeeded."""
-
-    def __init__(self, admin: asyncpg.Connection) -> None:
-        self.admin, self.tables = admin, set[str]()
-
-    async def on(self, table: str) -> None:
-        await self.admin.execute(
-            f"CREATE CONSTRAINT TRIGGER fail_commit AFTER INSERT OR UPDATE ON {table} "
-            "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_commit()"
-        )
-        self.tables.add(table)
-
-    async def off(self, table: str) -> None:
-        await self.admin.execute(f"DROP TRIGGER fail_commit ON {table}")
-        self.tables.discard(table)
-
-
-@pytest.fixture
-async def failing(admin: asyncpg.Connection) -> AsyncIterator[FailingCommits]:
-    await admin.execute(
-        "CREATE FUNCTION test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS "
-        "$$ BEGIN RAISE EXCEPTION 'commit refused'; END $$"
-    )
-    commits = FailingCommits(admin)
-    yield commits
-    for table in list(commits.tables):
-        await commits.off(table)
-    await admin.execute("DROP FUNCTION test_fail_commit()")
 
 
 @pytest.fixture
