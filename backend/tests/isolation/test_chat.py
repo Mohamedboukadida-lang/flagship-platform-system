@@ -1,8 +1,9 @@
-"""Isolation of the chat tables (migration 0006), as the runtime role lotse_app.
+"""Isolation of the chat tables (migrations 0006 and 0007), as the runtime role lotse_app.
 
 Each tenant gets the same chain: a collection and document to cite, a thread, a user message,
-an assistant message with a citation, and a ledger row. Every row is written through a tenant
-session, so the setup itself proves the app role can write its own tenant's rows.
+an assistant message with a citation and the user's feedback on it, and a ledger row. Every
+row is written through a tenant session, so the setup itself proves the app role can write
+its own tenant's rows.
 """
 
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ from lotse.core.ids import new_id
 
 from ..conftest import World
 
-TABLES = ["threads", "messages", "citations", "llm_calls"]
+TABLES = ["threads", "messages", "citations", "feedback", "llm_calls"]
 APPEND_ONLY = ["messages", "citations", "llm_calls"]
 DIMENSIONS = 768
 
@@ -89,6 +90,10 @@ INSERTS = {
         "INSERT INTO citations "
         "(tenant_id, message_id, sentence_idx, chunk_id, document_id, collection_id, version) "
         "VALUES (:tenant, :answer, 0, :chunk, :document, :collection, 1)"
+    ),
+    "feedback": (
+        "INSERT INTO feedback (tenant_id, message_id, user_id, rating, comment) "
+        "VALUES (:tenant, :answer, :user, 'down', 'Wrong number.')"
     ),
     "llm_calls": (
         "INSERT INTO llm_calls (id, tenant_id, user_id, purpose, tier, model, input_tokens, "
@@ -179,6 +184,47 @@ async def test_history_and_ledger_are_append_only(
             await session.execute(text(statement.format(table)))
 
 
+async def test_feedback_can_be_replaced_but_not_deleted_and_not_across_tenants(
+    sessions: async_sessionmaker[AsyncSession], admin: asyncpg.Connection, chats: Chats
+) -> None:
+    async with db.tenant_session_for(sessions, chats.a.tenant, chats.a.user) as session:
+        mine = await session.execute(
+            text("UPDATE feedback SET rating = 'up', comment = '' WHERE message_id = :m"),
+            {"m": chats.a.answer},
+        )
+        theirs = await session.execute(
+            text("UPDATE feedback SET rating = 'up' WHERE message_id = :m"), {"m": chats.b.answer}
+        )
+        assert mine.rowcount == 1
+        assert theirs.rowcount == 0
+    assert (
+        await admin.fetchval("SELECT rating FROM feedback WHERE message_id = $1", chats.b.answer)
+        == "down"
+    )
+    with pytest.raises(DBAPIError, match="permission denied"):
+        async with db.tenant_session_for(sessions, chats.a.tenant, chats.a.user) as session:
+            await session.execute(text("DELETE FROM feedback"))
+
+
+@pytest.mark.parametrize(
+    ("change", "complaint"),
+    [({"rating": "meh"}, "check"), ({"comment": "x" * 2001}, "check")],
+    ids=["rating", "long-comment"],
+)
+async def test_feedback_refuses_malformed_rows(
+    sessions: async_sessionmaker[AsyncSession], chats: Chats, change: dict[str, Any], complaint: str
+) -> None:
+    row = {"rating": "up", "comment": "", **change}
+    with pytest.raises(IntegrityError, match=complaint):
+        async with db.tenant_session_for(sessions, chats.a.tenant, chats.a.user) as session:
+            await session.execute(
+                text(
+                    "UPDATE feedback SET rating = :rating, comment = :comment WHERE message_id = :m"
+                ),
+                {**row, "m": chats.a.answer},
+            )
+
+
 # Rows in A's tenant that point at B's rows. Row-level security does not apply to foreign
 # key checks, so only the composite keys (tenant_id, ...) stop these.
 CROSS_REFERENCES = {
@@ -189,6 +235,8 @@ CROSS_REFERENCES = {
         "citations",
         {"chunk": "fresh", "document": "b", "collection": "b"},
     ),
+    "feedback-on-b-message": ("feedback", {"answer": "b"}),
+    "feedback-by-b-user": ("feedback", {"answer": "fresh-answer", "user": "bob"}),
 }
 
 
@@ -210,6 +258,10 @@ async def test_rows_cannot_reference_another_tenants_rows(
             params[name] = getattr(chats.b, name)
         elif source == "bob":
             params[name] = world.bob
+        elif source == "fresh-answer":  # A's own new answer, so only the user is foreign
+            params[name] = new_id()
+            async with db.tenant_session_for(sessions, chats.a.tenant, chats.a.user) as session:
+                await session.execute(text(INSERTS["answer"]), {**params, "answer": params[name]})
     with pytest.raises(IntegrityError, match="foreign key"):
         async with db.tenant_session_for(sessions, chats.a.tenant, chats.a.user) as session:
             await session.execute(text(INSERTS[table]), params)
@@ -242,6 +294,7 @@ async def test_deleting_a_thread_removes_its_messages_and_citations(
         await session.execute(text("DELETE FROM threads WHERE id = :id"), {"id": chats.a.thread})
     assert await count(admin, "messages") == 2
     assert await count(admin, "citations") == 1
+    assert await count(admin, "feedback") == 1
     assert await count(admin, "llm_calls") == 2  # spend stays on the books
 
 
@@ -282,6 +335,10 @@ async def test_ending_a_membership_removes_the_members_threads(
     )
     assert (
         await admin.fetchval("SELECT count(*) FROM messages WHERE tenant_id = $1", chats.a.tenant)
+        == 0
+    )
+    assert (
+        await admin.fetchval("SELECT count(*) FROM feedback WHERE tenant_id = $1", chats.a.tenant)
         == 0
     )
     assert await count(admin, "llm_calls") == 2
