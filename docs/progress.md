@@ -20,6 +20,15 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-24 · commit before responding, in every router
+
+- `core/db.py` defines `TenantSession`, the session dependency with `scope="function"`: the transaction commits before the response is sent. The documents router now uses it, as the chat router does. Before, the documents endpoints committed after the response, so a failed commit could reach the client as 201 or 202, and a request sent right after could miss the row. The tenancy router needed nothing: `GET /me` reads through the platform pool, which commits each call itself.
+- The failing-commit helper (a deferred constraint trigger that raises at commit) and a client that receives 500s moved to `backend/tests/conftest.py`.
+- Verified:
+  - New tests: creating a collection whose commit fails answers 500 and stores nothing; completing an upload whose commit fails answers 500, leaves the document pending with no job queued, and a retry then queues one.
+  - With the dependency back on its default scope, the documents and chat suites both fail.
+  - `make check`: 368 unit tests. `make test-int`: 260 pass, 7 skipped.
+
 ### 2026-12-24 · M2 slice 8 (chat API)
 
 - Endpoints, all with `chat:use`:

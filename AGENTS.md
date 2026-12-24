@@ -48,6 +48,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - Migrations and the seed connect as the Postgres superuser, which bypasses row-level security. Never use that connection in a request path.
 - Role passwords are set once, when the Postgres volume is first created. Changing them in `.env` afterwards does nothing.
 - `make setup` copies `.env.example` only when `.env` is missing. After pulling a change that adds variables (the `LOTSE_S3_*` ones, for example), copy the new lines yourself or `make up` fails.
+- Routers declare the tenant session as `db.TenantSession`, never `Depends(tenant_session)`: the default scope of a dependency with `yield` commits after the response is sent.
 - Object keys go through `storage.object_key(tenant_id, ...)`. Never build a key by hand: every storage call checks the tenant prefix.
 - Never edit a prompt file in `prompts/` once it is on `main`: add `vN+1.md`. The highest version is live, and the hash in old ledger rows and baselines must keep meaning the text it was made from. A module that starts using a prompt adds its name to `REQUIRED` in `llm/prompts.py`.
 - `ruff format` reformats Python blocks in Markdown; `docs/` is excluded for that reason.

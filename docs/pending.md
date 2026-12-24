@@ -133,7 +133,6 @@ Notes:
 - Chat, consequences of ADR 0011: an API restart drops running turns, and their readers get `stream_lost`. The console (M3) must then resend with a new `Idempotency-Key`, since the old key replays the dead stream. Losing Redis forgets keys, so a retry makes a second turn.
 - Answer text sits in Redis for 24 hours, in `chat:turn:*` streams. Erasure of a tenant or user (M8, spec section 14) must delete those streams too, or the lifetime must shrink.
 - Check that the stream works through the cluster's ingress (slice 10): Traefik must not buffer `text/event-stream`, and its idle timeout must exceed `LOTSE_CHAT_KEEP_ALIVE_SECONDS` (15 s). The response sends `X-Accel-Buffering: no` and `Cache-Control: no-store`.
-- The documents and tenancy routers use the session dependency's default scope, so they commit after the response is sent: a failed commit after 201 goes unnoticed by the client, and a request right after the response can miss the row. Use `Depends(tenant_session, scope="function")` there too, with a test like the chat API's failing-commit test (`docs/what-broke.md`, 2026-12-24).
 - The database driver's own error message can still quote a value it could not encode (only a wrong type in our code causes it). If that ever matters, scrub exception text in `core/logging.py`.
 
 ## Repo housekeeping (repository settings, owner only)
