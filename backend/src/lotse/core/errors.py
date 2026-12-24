@@ -70,6 +70,26 @@ class ValidationFailed(AppError):
     status, code, title = 502, "model_output_invalid", "Model output invalid"
 
 
+class StreamLost(AppError):
+    status, code, title = 503, "stream_lost", "Stream lost"
+
+
+def problem_body(status: int, code: str, title: str, detail: str) -> dict[str, Any]:
+    """A problem object: the body of an error response, and the data of a stream's error."""
+    return {
+        "type": f"{ERROR_TYPE_BASE}{code}",
+        "title": title,
+        "status": status,
+        "detail": detail,
+        "code": code,
+        "trace_id": tracing.current_trace_id(),
+    }
+
+
+def problem_of(exc: AppError) -> dict[str, Any]:
+    return problem_body(exc.status, exc.code, exc.title, exc.public_detail)
+
+
 def problem(
     status: int,
     code: str,
@@ -79,14 +99,7 @@ def problem(
     headers: dict[str, str] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> JSONResponse:
-    body: dict[str, Any] = {
-        "type": f"{ERROR_TYPE_BASE}{code}",
-        "title": title,
-        "status": status,
-        "detail": detail,
-        "code": code,
-        "trace_id": tracing.current_trace_id(),
-    }
+    body = problem_body(status, code, title, detail)
     if extra:
         body.update(extra)
     return JSONResponse(body, status_code=status, media_type=PROBLEM_JSON, headers=headers)
