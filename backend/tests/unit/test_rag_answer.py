@@ -23,7 +23,7 @@ QUESTION = "How many leave days do part-time staff get?"
 
 
 def hit(title: str, heading: str, content: str) -> SearchHit:
-    return SearchHit(new_id(), new_id(), title, heading, content, 0.03, 1, 1)
+    return SearchHit(new_id(), new_id(), new_id(), 1, title, heading, content, 0.03, 1, 1)
 
 
 HITS = [

@@ -189,7 +189,9 @@ async def test_search_rejects_an_unknown_mode() -> None:
 
 
 def hit(content: str, rank: int) -> SearchHit:
-    return SearchHit(new_id(), new_id(), "Handbook", "", content, 1 / (60 + rank), rank, None)
+    return SearchHit(
+        new_id(), new_id(), new_id(), 1, "Handbook", "", content, 1 / (60 + rank), rank, None
+    )
 
 
 HITS = [

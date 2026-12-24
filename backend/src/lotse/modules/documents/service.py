@@ -501,7 +501,8 @@ _SEARCH = text(
       ORDER BY ts_rank_cd(ch.tsv, q) DESC, ch.id
       LIMIT :k
     )
-    SELECT ch.id, ch.document_id, d.title, ch.heading_path, ch.content,
+    SELECT ch.id, ch.document_id, ch.collection_id, ch.version, d.title, ch.heading_path,
+           ch.content,
            COALESCE(1.0 / (:rrf + dense.rnk), 0) + COALESCE(1.0 / (:rrf + sparse.rnk), 0)
              AS score,
            dense.rnk AS dense_rank, sparse.rnk AS sparse_rank
@@ -518,6 +519,8 @@ _SEARCH = text(
 class SearchHit:
     chunk_id: UUID
     document_id: UUID
+    collection_id: UUID  # with document_id and version: what a citation row records
+    version: int
     title: str
     heading_path: str
     content: str
@@ -574,6 +577,8 @@ async def search(
         SearchHit(
             r.id,
             r.document_id,
+            r.collection_id,
+            r.version,
             r.title,
             r.heading_path,
             r.content,

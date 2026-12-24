@@ -90,7 +90,7 @@ async def test_a_chat_model_answers_from_the_sources_with_valid_citations() -> N
     assert OLLAMA_URL is not None
     assert CHAT_MODEL is not None
     hits = [
-        SearchHit(new_id(), new_id(), "Handbook", "Leave", text, 0.03, 1, 1)
+        SearchHit(new_id(), new_id(), new_id(), 1, "Handbook", "Leave", text, 0.03, 1, 1)
         for text in (
             "Part-time staff get leave pro rata: 15 days a year at three days a week.",
             "The canteen opens at 11:30 on working days.",

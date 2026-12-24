@@ -200,6 +200,37 @@ async def test_only_the_current_version_of_a_ready_document_is_found(
     assert [h.content for h in hits] == ["leave rule v1"]
 
 
+async def test_a_hit_names_its_document_collection_and_version(
+    admin: asyncpg.Connection, sessions: async_sessionmaker[AsyncSession], world: World
+) -> None:
+    # What a citation row records. Version 2 becomes current, so the version is the chunk's.
+    collection, document = await seed(admin, world.tenant_a, world.alice, [("rule v1", unit(0))])
+    await admin.execute(
+        "INSERT INTO document_versions "
+        "(id, tenant_id, document_id, version, s3_key, sha256, bytes, mime, created_by) "
+        "SELECT $1, tenant_id, document_id, 2, s3_key || '-2', sha256, bytes, mime, created_by "
+        "FROM document_versions WHERE document_id = $2",
+        new_id(),
+        document,
+    )
+    await admin.execute(
+        "INSERT INTO chunks (id, tenant_id, document_id, collection_id, version, ordinal, "
+        "heading_path, content, token_count, content_hash, embedding) "
+        "SELECT $1, tenant_id, document_id, collection_id, 2, 0, '', 'rule v2', 2, "
+        "content_hash, embedding FROM chunks WHERE document_id = $2",
+        new_id(),
+        document,
+    )
+    await admin.execute("UPDATE documents SET current_version = 2 WHERE id = $1", document)
+    [hit] = await search(sessions, principal(world, world.adam), "rule", unit(0))
+    assert (hit.content, hit.document_id, hit.collection_id, hit.version) == (
+        "rule v2",
+        document,
+        collection,
+        2,
+    )
+
+
 async def test_words_find_a_chunk_the_vector_misses_and_both_together_rank_first(
     admin: asyncpg.Connection, sessions: async_sessionmaker[AsyncSession], world: World
 ) -> None:
