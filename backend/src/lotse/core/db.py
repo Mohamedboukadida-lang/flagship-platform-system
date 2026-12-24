@@ -26,7 +26,15 @@ from lotse.core.auth import Principal, get_principal
 
 def create_engine(database_url: str) -> AsyncEngine:
     return create_async_engine(
-        database_url, pool_size=10, max_overflow=5, pool_pre_ping=True, pool_recycle=1800
+        database_url,
+        pool_size=10,
+        max_overflow=5,
+        pool_pre_ping=True,
+        pool_recycle=1800,
+        # Errors are logged; the values of a statement are user content (AGENTS.md: logs
+        # carry ids and counts). The driver's own message can still name a value it could
+        # not encode, which only a wrong type in our code causes.
+        hide_parameters=True,
     )
 
 
