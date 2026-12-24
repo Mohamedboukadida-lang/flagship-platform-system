@@ -18,7 +18,7 @@ from lotse.core.auth import ROLE_PERMISSIONS, Principal
 from lotse.core.storage import ObjectStore
 from lotse.modules.documents import service
 
-from ..conftest import Jwks, World
+from ..conftest import FailingCommits, Jwks, World
 
 BODY = b"%PDF-1.7 synthetic leave policy\n" * 50
 # Same size, other bytes: only the checksum can tell them apart.
@@ -316,3 +316,50 @@ async def test_invalid_registrations_are_422(api: Api, body: dict[str, Any]) -> 
     collection = await api.collection()
     response = await api.call("POST", f"/v1/collections/{collection}/documents", json=body)
     assert response.status_code == 422
+
+
+# A commit that fails after every statement succeeded must reach the client as an error.
+
+
+@pytest.fixture
+async def lenient(app: FastAPI, api: Api) -> AsyncIterator[Api]:
+    """`api` through a client that receives the 500 an unhandled error answers, where the
+    default test client raises the error itself."""
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield Api(client, api.jwks)
+
+
+async def test_a_collection_whose_commit_fails_is_not_reported_as_created(
+    lenient: Api, admin: asyncpg.Connection, failing: FailingCommits
+) -> None:
+    await failing.on("collections")
+    response = await lenient.call("POST", "/v1/collections", json={"name": "Handbook"})
+    assert response.status_code == 500
+    assert await admin.fetchval("SELECT count(*) FROM collections") == 0
+
+
+async def test_a_registration_whose_commit_fails_is_not_reported_as_created(
+    lenient: Api, admin: asyncpg.Connection, failing: FailingCommits
+) -> None:
+    collection = await lenient.collection()
+    await failing.on("documents")
+    response = await lenient.register(collection)
+    assert response.status_code == 500
+    assert await admin.fetchval("SELECT count(*) FROM documents") == 0
+    assert await admin.fetchval("SELECT count(*) FROM document_versions") == 0
+
+
+async def test_a_complete_whose_commit_fails_queues_nothing_and_can_be_retried(
+    lenient: Api, s3: httpx.AsyncClient, admin: asyncpg.Connection, failing: FailingCommits
+) -> None:
+    body = (await lenient.register(await lenient.collection())).json()
+    assert await put(s3, body["upload"]) == 200
+    await failing.on("jobs")
+    response = await lenient.complete(body["document"]["id"])
+    assert response.status_code == 500
+    assert await jobs(admin) == []
+    assert await admin.fetchval("SELECT status FROM documents") == "pending"
+    await failing.off("jobs")
+    assert (await lenient.complete(body["document"]["id"])).status_code == 202
+    assert len(await jobs(admin)) == 1

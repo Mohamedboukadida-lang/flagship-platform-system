@@ -22,7 +22,11 @@ from lotse.modules.documents.schemas import (
 router = APIRouter(tags=["documents"])
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
-SessionDep = Annotated[AsyncSession, Depends(tenant_session)]
+# Committed before the response is sent, so a client that gets 201 or 202 can use what it
+# made in its next request, and a failed commit answers 500. (The default for a dependency
+# with yield is after the response.) `complete_upload` queues ingestion in the same
+# transaction, so the job and the `processing` status commit or fail together.
+SessionDep = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 def get_object_store(request: Request) -> ObjectStore:
