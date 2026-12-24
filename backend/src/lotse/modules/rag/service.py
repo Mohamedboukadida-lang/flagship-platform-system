@@ -36,6 +36,15 @@ _QUERY_CHARS = 500  # a longer "query" is an answer or a ramble, not a search qu
 _REWRITE_TOKENS = 128
 
 
+# Tags that delimit the parts of a prompt's user message. Text that contains one is escaped
+# so it cannot end its block early (spec section 14, untrusted-content wrapping).
+_DELIMITER = re.compile(r"<(/?)(conversation|sources|question)>", re.IGNORECASE)
+
+
+def _escape(text: str) -> str:
+    return _DELIMITER.sub(r"<\\\1\2>", text)
+
+
 @dataclass(frozen=True)
 class Turn:
     role: Literal["user", "assistant"]
@@ -55,14 +64,14 @@ def _clip(text: str) -> str:
 
 
 def rewrite_messages(prompt_text: str, question: str, history: Sequence[Turn]) -> list[Message]:
-    conversation = "\n".join(f"{turn.role}: {_clip(turn.content)}" for turn in history)
+    conversation = "\n".join(f"{turn.role}: {_escape(_clip(turn.content))}" for turn in history)
     return [
         Message(role="system", content=prompt_text),
         Message(
             role="user",
             content=(
                 f"<conversation>\n{conversation}\n</conversation>\n\n"
-                f"<question>\n{question}\n</question>"
+                f"<question>\n{_escape(question)}\n</question>"
             ),
         ),
     ]
@@ -223,9 +232,6 @@ _SOURCE_CHARS = 6000  # per source; chunks are far shorter, this only bounds a b
 _ANSWER_TOKENS = 2048  # 12 sentences of 600 characters, plus the JSON around them
 _BAD_REPLY_CHARS = 4000  # of the invalid reply, shown back to the model for the repair
 _PROBLEMS = 10  # validation problems listed in the repair request
-# Tags that delimit the sources and the question. Text that contains one is escaped so it
-# cannot end its block early (spec section 14, untrusted-content wrapping).
-_DELIMITER = re.compile(r"<(/?)(sources|question)>", re.IGNORECASE)
 _FENCE = re.compile(r"^```(?:json)?\s*\n(.*)\n```$", re.DOTALL)
 
 AbstainReason = Literal["no_candidates", "low_score", "not_in_sources"]
@@ -266,10 +272,6 @@ class Answer:
         cls, reason: AbstainReason, *, dropped: int = 0, repaired: bool = False
     ) -> "Answer":
         return cls((), reason, dropped, repaired)
-
-
-def _escape(text: str) -> str:
-    return _DELIMITER.sub(r"<\\\1\2>", text)
 
 
 def source_label(index: int) -> str:
