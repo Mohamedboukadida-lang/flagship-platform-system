@@ -318,48 +318,55 @@ async def test_invalid_registrations_are_422(api: Api, body: dict[str, Any]) -> 
     assert response.status_code == 422
 
 
-# A commit that fails after every statement succeeded must reach the client as an error.
-
-
-@pytest.fixture
-async def lenient(app: FastAPI, api: Api) -> AsyncIterator[Api]:
-    """`api` through a client that receives the 500 an unhandled error answers, where the
-    default test client raises the error itself."""
-    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        yield Api(client, api.jwks)
+# A failed commit is a 500, never a success: the session commits before the response.
 
 
 async def test_a_collection_whose_commit_fails_is_not_reported_as_created(
-    lenient: Api, admin: asyncpg.Connection, failing: FailingCommits
+    lenient_client: httpx.AsyncClient,
+    jwks: Jwks,
+    world: World,
+    admin: asyncpg.Connection,
+    failing: FailingCommits,
 ) -> None:
     await failing.on("collections")
-    response = await lenient.call("POST", "/v1/collections", json={"name": "Handbook"})
+    response = await Api(lenient_client, jwks).call(
+        "POST", "/v1/collections", json={"name": "Handbook"}
+    )
     assert response.status_code == 500
     assert await admin.fetchval("SELECT count(*) FROM collections") == 0
 
 
 async def test_a_registration_whose_commit_fails_is_not_reported_as_created(
-    lenient: Api, admin: asyncpg.Connection, failing: FailingCommits
+    lenient_client: httpx.AsyncClient,
+    jwks: Jwks,
+    api: Api,
+    admin: asyncpg.Connection,
+    failing: FailingCommits,
 ) -> None:
-    collection = await lenient.collection()
+    collection = await api.collection()
     await failing.on("documents")
-    response = await lenient.register(collection)
+    response = await Api(lenient_client, jwks).register(collection)
     assert response.status_code == 500
     assert await admin.fetchval("SELECT count(*) FROM documents") == 0
     assert await admin.fetchval("SELECT count(*) FROM document_versions") == 0
 
 
 async def test_a_complete_whose_commit_fails_queues_nothing_and_can_be_retried(
-    lenient: Api, s3: httpx.AsyncClient, admin: asyncpg.Connection, failing: FailingCommits
+    lenient_client: httpx.AsyncClient,
+    jwks: Jwks,
+    api: Api,
+    s3: httpx.AsyncClient,
+    admin: asyncpg.Connection,
+    failing: FailingCommits,
 ) -> None:
-    body = (await lenient.register(await lenient.collection())).json()
+    body = (await api.register(await api.collection())).json()
     assert await put(s3, body["upload"]) == 200
-    await failing.on("jobs")
-    response = await lenient.complete(body["document"]["id"])
-    assert response.status_code == 500
-    assert await jobs(admin) == []
+    document = body["document"]["id"]
+    await failing.on("documents")
+    failed = await Api(lenient_client, jwks).complete(document)
+    assert failed.status_code == 500
     assert await admin.fetchval("SELECT status FROM documents") == "pending"
-    await failing.off("jobs")
-    assert (await lenient.complete(body["document"]["id"])).status_code == 202
-    assert len(await jobs(admin)) == 1
+    assert await jobs(admin) == []
+    await failing.off("documents")
+    retried = await api.complete(document)
+    assert (retried.status_code, len(await jobs(admin))) == (202, 1)

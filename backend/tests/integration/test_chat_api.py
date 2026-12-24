@@ -499,13 +499,10 @@ async def test_one_key_on_two_threads_is_two_requests(
 
 
 @pytest.fixture
-async def lenient(app: FastAPI, chat: Chat) -> AsyncIterator[Chat]:
-    """`chat` through a client that receives the 500 an unhandled error answers, where the
-    default test client raises the error itself."""
-    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        chat.client = client
-        yield chat
+def lenient(lenient_client: httpx.AsyncClient, chat: Chat) -> Chat:
+    """`chat` through a client that receives the 500 of an unhandled error."""
+    chat.client = lenient_client
+    return chat
 
 
 async def test_a_thread_whose_commit_fails_is_not_reported_and_its_key_is_free(

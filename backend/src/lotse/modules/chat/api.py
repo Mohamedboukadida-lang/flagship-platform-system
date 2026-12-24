@@ -6,7 +6,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from lotse.core import db, tracing
 from lotse.core.auth import Principal, get_principal
@@ -28,9 +27,7 @@ from lotse.modules.chat.schemas import (
 router = APIRouter(tags=["chat"])
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
-# Committed before the response is sent, so a client that gets 201 can use what it made in
-# its next request. (The default for a dependency with yield is after the response.)
-SessionDep = Annotated[AsyncSession, Depends(db.tenant_session, scope="function")]
+SessionDep = db.TenantSession
 IdempotencyKey = Annotated[
     str, Header(alias="Idempotency-Key", min_length=KEY_MIN, max_length=KEY_MAX)
 ]

@@ -20,16 +20,14 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
-### 2026-12-24 · Documents router commits before it responds
+### 2026-12-24 · commit before responding, in every router
 
-- The documents router's session dependency now uses `Depends(tenant_session, scope="function")`, like the chat router (`docs/what-broke.md`, 2026-12-24). `POST /v1/collections`, `POST /v1/collections/{id}/documents` and `POST /v1/documents/{id}/complete` commit before the response is sent, so a failed commit answers 500 instead of 201 or 202, and a request sent right after the response sees the row.
-- `complete_upload` keeps its order: the `processing` status and the ingest job are written in the same transaction, so both commit or neither does, and the client can retry. Presigning the upload URL in `register_document` is local signing, done before the commit; after a failed commit the client gets 500 and no URL.
-- The tenancy router needed no change: `GET /v1/me` reads through `PlatformDB` and has no tenant session.
-- `FailingCommits` and the `failing` fixture moved from the chat API tests to `backend/tests/conftest.py`.
+- `core/db.py` defines `TenantSession`, the session dependency with `scope="function"`: the transaction commits before the response is sent. The documents router now uses it, as the chat router does. Before, the documents endpoints committed after the response, so a failed commit could reach the client as 201 or 202, and a request sent right after could miss the row. The tenancy router needed nothing: `GET /me` reads through the platform pool, which commits each call itself.
+- The failing-commit helper (a deferred constraint trigger that raises at commit) and a client that receives 500s moved to `backend/tests/conftest.py`.
 - Verified:
-  - 3 new integration tests, one per documents write endpoint, with a deferred constraint trigger that fails the commit: 500 and no collection; 500 and no document or version; 500, no job and a `pending` document, then 202 and one job once the commit works. Before the change they failed with 201, 201 and 202.
-  - `make check`: 368 unit tests. `make test-int`: 261 pass, 7 skipped (Ollama and the reranker model).
-- Not verified: the commit order through a real server (uvicorn) rather than the in-memory test transport.
+  - New tests: creating a collection whose commit fails answers 500 and stores nothing; registering a document whose commit fails answers 500 and stores no document or version; completing an upload whose commit fails answers 500, leaves the document pending with no job queued, and a retry then queues one.
+  - With the dependency back on its default scope, the documents and chat suites both fail.
+  - `make check`: 368 unit tests. `make test-int`: 260 pass, 7 skipped.
 
 ### 2026-12-24 · M2 slice 8 (chat API)
 

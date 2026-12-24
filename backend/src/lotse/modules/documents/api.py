@@ -4,10 +4,9 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from lotse.core.auth import Principal, get_principal
-from lotse.core.db import tenant_session
+from lotse.core.db import TenantSession
 from lotse.core.storage import ObjectStore
 from lotse.modules.documents import service
 from lotse.modules.documents.schemas import (
@@ -22,11 +21,7 @@ from lotse.modules.documents.schemas import (
 router = APIRouter(tags=["documents"])
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
-# Committed before the response is sent, so a client that gets 201 or 202 can use what it
-# made in its next request, and a failed commit answers 500. (The default for a dependency
-# with yield is after the response.) `complete_upload` queues ingestion in the same
-# transaction, so the job and the `processing` status commit or fail together.
-SessionDep = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
+SessionDep = TenantSession
 
 
 def get_object_store(request: Request) -> ObjectStore:

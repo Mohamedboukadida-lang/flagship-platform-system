@@ -193,6 +193,14 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
         yield http
 
 
+@pytest.fixture
+async def lenient_client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """Receives the 500 an unhandled error answers, where `client` raises the error itself."""
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        yield http
+
+
 class FailingCommits:
     """Makes a commit that wrote to a table fail, as a lost connection would: a deferred
     constraint trigger raises at commit time, after every statement succeeded."""
