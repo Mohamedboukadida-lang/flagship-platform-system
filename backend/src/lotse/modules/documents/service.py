@@ -588,3 +588,25 @@ async def search(
         )
         for r in rows
     ]
+
+
+async def readable_titles(
+    session: AsyncSession, principal: Principal, document_ids: Sequence[UUID]
+) -> dict[UUID, str]:
+    """Titles of those documents the caller may read now (collection_access, ADR 0006).
+
+    For showing citations in chat history: a document whose collection was restricted since
+    the answer was given drops out, and so does one that was deleted.
+    """
+    principal.require("documents:read")
+    if not document_ids:
+        return {}
+    rows = await session.execute(
+        text(
+            "SELECT d.id, d.title FROM documents d JOIN collections c ON c.id = d.collection_id "
+            "WHERE d.id = ANY(CAST(:ids AS uuid[])) "
+            "AND collection_access(c.visibility, c.id, :user, :manage, false)"
+        ),
+        {**_access(principal), "ids": list(dict.fromkeys(document_ids))},
+    )
+    return {r.id: r.title for r in rows}

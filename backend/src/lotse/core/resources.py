@@ -1,15 +1,27 @@
 """Process-wide clients, opened and closed by the app lifespan."""
 
 import asyncio
+import logging
+from collections.abc import Coroutine
+from typing import Any
 
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lotse.core import db, storage
 from lotse.core.auth import TokenVerifier
+from lotse.core.events import EventStreams
+from lotse.core.idempotency import Idempotency
+from lotse.llm.client import OpenAICompatibleClient
+from lotse.llm.embeddings import Embeddings
+from lotse.llm.gateway import Gateway
+from lotse.llm.ledger import SqlLedger
 from lotse.llm.prompts import Prompts
-from lotse.llm.rerank import CrossEncoder, LocalReranker
+from lotse.llm.rerank import CrossEncoder, LocalReranker, Reranker
+from lotse.llm.tiers import TierConfig
 from lotse.settings import Settings
+
+log = logging.getLogger(__name__)
 
 
 class Resources:
@@ -20,10 +32,17 @@ class Resources:
     verifier: TokenVerifier
     objects: storage.ObjectStore
     prompts: Prompts
-    reranker: LocalReranker | None = None
+    reranker: Reranker | None = None
+    events: EventStreams
+    idempotency: Idempotency
+    gateway: Gateway
+    embeddings: Embeddings
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self._clients: list[OpenAICompatibleClient] = []
+        self._local_reranker: LocalReranker | None = None  # closed on stop
+        self._tasks: set[asyncio.Task[None]] = set()
 
     async def start(self) -> None:
         settings = self.settings
@@ -37,7 +56,7 @@ class Resources:
                 max_tokens=settings.rerank_max_tokens,
                 threads=settings.rerank_threads,
             )
-            self.reranker = LocalReranker(encoder)
+            self.reranker = self._local_reranker = LocalReranker(encoder)
         self.verifier = TokenVerifier(
             jwks_url=settings.oidc_jwks_url,
             issuer=settings.oidc_issuer,
@@ -48,10 +67,55 @@ class Resources:
         self.redis = Redis.from_url(settings.redis_url, socket_timeout=2, socket_connect_timeout=2)
         self.objects = storage.ObjectStore(storage.create_client(settings), settings.s3_bucket)
         self.platform_db = await db.PlatformDB.connect(settings.platform_database_url)
+        self.events = EventStreams(self.redis, ttl_seconds=settings.chat_stream_ttl_seconds)
+        self.idempotency = Idempotency(self.redis, ttl_seconds=settings.chat_stream_ttl_seconds)
+        # Model clients open no connection until the first call.
+        chat_clients = {
+            name: OpenAICompatibleClient(
+                provider.base_url, api_key=provider.api_key, timeout=provider.timeout_seconds
+            )
+            for name, provider in settings.llm_providers.items()
+        }
+        embed_client = OpenAICompatibleClient(
+            settings.embed_base_url,
+            api_key=settings.embed_api_key,
+            timeout=settings.embed_timeout_seconds,
+        )
+        self._clients = [*chat_clients.values(), embed_client]
+        self.gateway = Gateway(
+            chat_clients, TierConfig.from_settings(settings), SqlLedger(self.session_factory)
+        )
+        self.embeddings = Embeddings(
+            embed_client,
+            model=settings.embed_model,
+            document_prefix=settings.embed_document_prefix,
+            query_prefix=settings.embed_query_prefix,
+            batch_size=settings.embed_batch_size,
+        )
+
+    def spawn(self, work: Coroutine[Any, Any, None]) -> None:
+        """Runs work that outlives its request, such as a chat turn (ADR 0011). Shutdown
+        waits for it, then cancels what is left."""
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _drain(self) -> None:
+        if not self._tasks:
+            return
+        _, pending = await asyncio.wait(self._tasks, timeout=self.settings.chat_drain_seconds)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        log.info("background work drained", extra={"cancelled": len(pending)})
 
     async def stop(self) -> None:
-        if self.reranker is not None:
-            self.reranker.close()
+        # First: running work still needs the clients closed below.
+        await self._drain()
+        for client in self._clients:
+            await client.aclose()
+        if self._local_reranker is not None:
+            self._local_reranker.close()
         await self.platform_db.close()
         await self.redis.aclose()
         await self.engine.dispose()

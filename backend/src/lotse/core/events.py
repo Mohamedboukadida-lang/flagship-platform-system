@@ -46,6 +46,11 @@ class Event:
 KEEP_ALIVE = b": keep-alive\n\n"
 
 
+def lost_event() -> Event:
+    """The final event for a stream that is gone or went quiet. Not stored, so it has no id."""
+    return Event(None, "error", problem_of(StreamLost(public_detail=_LOST)))
+
+
 def _text(value: bytes | str) -> str:
     return value.decode() if isinstance(value, bytes) else value
 
@@ -119,7 +124,7 @@ class EventStreams:
             if entries:
                 continue
             if now - last_event >= idle_seconds:
-                yield Event(None, "error", problem_of(StreamLost(public_detail=_LOST)))
+                yield lost_event()
                 return
             if now - last_yield >= keep_alive_seconds:
                 last_yield = now

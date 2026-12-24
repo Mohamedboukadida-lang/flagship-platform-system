@@ -112,6 +112,15 @@ class Settings(StorageSettings):
     # abstention until the golden set calibrates it on this model (slice 9).
     rag_abstain_threshold: float | None = None
 
+    # Chat (spec section 7). A turn that runs longer ends with an error event. Its stream, and
+    # the Idempotency-Key that can replay it, live a day. Keep-alives keep proxies from
+    # closing a quiet stream. On shutdown, running turns get `chat_drain_seconds` to finish;
+    # keep it below the pod's termination grace period.
+    chat_turn_seconds: float = Field(default=180.0, gt=0, le=900)
+    chat_stream_ttl_seconds: int = Field(default=86_400, ge=60, le=7 * 86_400)
+    chat_keep_alive_seconds: float = Field(default=15.0, gt=0, le=60)
+    chat_drain_seconds: float = Field(default=20.0, ge=0, le=120)
+
     # Cross-encoder reranker (llm/rerank.py): a directory with model.onnx and tokenizer.json,
     # from `make models` or the image. Unset: no reranker, the fused order stands.
     rerank_model_dir: Path | None = None
