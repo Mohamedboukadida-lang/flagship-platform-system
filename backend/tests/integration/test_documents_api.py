@@ -18,7 +18,7 @@ from lotse.core.auth import ROLE_PERMISSIONS, Principal
 from lotse.core.storage import ObjectStore
 from lotse.modules.documents import service
 
-from ..conftest import Jwks, World
+from ..conftest import FailingCommits, Jwks, World
 
 BODY = b"%PDF-1.7 synthetic leave policy\n" * 50
 # Same size, other bytes: only the checksum can tell them apart.
@@ -316,3 +316,42 @@ async def test_invalid_registrations_are_422(api: Api, body: dict[str, Any]) -> 
     collection = await api.collection()
     response = await api.call("POST", f"/v1/collections/{collection}/documents", json=body)
     assert response.status_code == 422
+
+
+# A failed commit is a 500, never a success: the session commits before the response.
+
+
+async def test_a_collection_whose_commit_fails_is_not_reported_as_created(
+    lenient_client: httpx.AsyncClient,
+    jwks: Jwks,
+    world: World,
+    admin: asyncpg.Connection,
+    failing: FailingCommits,
+) -> None:
+    await failing.on("collections")
+    response = await Api(lenient_client, jwks).call(
+        "POST", "/v1/collections", json={"name": "Handbook"}
+    )
+    assert response.status_code == 500
+    assert await admin.fetchval("SELECT count(*) FROM collections") == 0
+
+
+async def test_a_complete_whose_commit_fails_queues_nothing_and_can_be_retried(
+    lenient_client: httpx.AsyncClient,
+    jwks: Jwks,
+    api: Api,
+    s3: httpx.AsyncClient,
+    admin: asyncpg.Connection,
+    failing: FailingCommits,
+) -> None:
+    body = (await api.register(await api.collection())).json()
+    assert await put(s3, body["upload"]) == 200
+    document = body["document"]["id"]
+    await failing.on("documents")
+    failed = await Api(lenient_client, jwks).complete(document)
+    assert failed.status_code == 500
+    assert await admin.fetchval("SELECT status FROM documents") == "pending"
+    assert await jobs(admin) == []
+    await failing.off("documents")
+    retried = await api.complete(document)
+    assert (retried.status_code, len(await jobs(admin))) == (202, 1)

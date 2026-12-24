@@ -4,10 +4,9 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from lotse.core.auth import Principal, get_principal
-from lotse.core.db import tenant_session
+from lotse.core.db import TenantSession
 from lotse.core.storage import ObjectStore
 from lotse.modules.documents import service
 from lotse.modules.documents.schemas import (
@@ -22,7 +21,7 @@ from lotse.modules.documents.schemas import (
 router = APIRouter(tags=["documents"])
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
-SessionDep = Annotated[AsyncSession, Depends(tenant_session)]
+SessionDep = TenantSession
 
 
 def get_object_store(request: Request) -> ObjectStore:

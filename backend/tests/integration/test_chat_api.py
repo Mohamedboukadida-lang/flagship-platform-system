@@ -28,7 +28,7 @@ from lotse.llm.tiers import TierConfig
 from lotse.main import create_app
 from lotse.modules.chat.service import ABSTENTION, stream_key
 
-from ..conftest import REDIS_URL, Jwks, World, make_settings
+from ..conftest import REDIS_URL, FailingCommits, Jwks, World, make_settings
 from ..isolation.test_search import seed
 
 LEAVE = "Full-time staff get two days of leave per month."
@@ -498,46 +498,11 @@ async def test_one_key_on_two_threads_is_two_requests(
     assert {r["thread_id"] for r in rows} == {first, second}
 
 
-class FailingCommits:
-    """Makes a commit that wrote to a table fail, as a lost connection would: a deferred
-    constraint trigger raises at commit time, after every statement succeeded."""
-
-    def __init__(self, admin: asyncpg.Connection) -> None:
-        self.admin, self.tables = admin, set[str]()
-
-    async def on(self, table: str) -> None:
-        await self.admin.execute(
-            f"CREATE CONSTRAINT TRIGGER fail_commit AFTER INSERT OR UPDATE ON {table} "
-            "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_commit()"
-        )
-        self.tables.add(table)
-
-    async def off(self, table: str) -> None:
-        await self.admin.execute(f"DROP TRIGGER fail_commit ON {table}")
-        self.tables.discard(table)
-
-
 @pytest.fixture
-async def failing(admin: asyncpg.Connection) -> AsyncIterator[FailingCommits]:
-    await admin.execute(
-        "CREATE FUNCTION test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS "
-        "$$ BEGIN RAISE EXCEPTION 'commit refused'; END $$"
-    )
-    commits = FailingCommits(admin)
-    yield commits
-    for table in list(commits.tables):
-        await commits.off(table)
-    await admin.execute("DROP FUNCTION test_fail_commit()")
-
-
-@pytest.fixture
-async def lenient(app: FastAPI, chat: Chat) -> AsyncIterator[Chat]:
-    """`chat` through a client that receives the 500 an unhandled error answers, where the
-    default test client raises the error itself."""
-    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        chat.client = client
-        yield chat
+def lenient(lenient_client: httpx.AsyncClient, chat: Chat) -> Chat:
+    """`chat` through a client that receives the 500 of an unhandled error."""
+    chat.client = lenient_client
+    return chat
 
 
 async def test_a_thread_whose_commit_fails_is_not_reported_and_its_key_is_free(

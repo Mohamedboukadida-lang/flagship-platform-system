@@ -73,10 +73,17 @@ async def tenant_session_for(
 async def tenant_session(
     request: Request, principal: Annotated[Principal, Depends(get_principal)]
 ) -> AsyncIterator[AsyncSession]:
-    """FastAPI dependency: one tenant-scoped transaction per request."""
+    """FastAPI dependency: one tenant-scoped transaction per request. Declare it through
+    `TenantSession`, which commits before the response is sent."""
     factory = request.app.state.resources.session_factory
     async with tenant_session_for(factory, principal.tenant_id, principal.user_id) as session:
         yield session
+
+
+# What routers declare. A dependency with yield ends after the response by default, so the
+# commit would follow it: a failed commit would reach the client as success, and its next
+# request could miss the row. "function" ends it, and commits, before the response.
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 class PlatformDB:
