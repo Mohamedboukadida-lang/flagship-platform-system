@@ -48,3 +48,6 @@ deploy/helm/**/charts/*.tgz
 .DS_Store
 .idea/
 .vscode/
+
+# Evaluation results cache (python -m lotse.evals.rag)
+evals/.cache/
