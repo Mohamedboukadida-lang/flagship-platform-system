@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 8 of 10 done; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 9 of 10 done, exit gate met in the build session; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,24 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-25 · M2 slice 9: golden set and evaluation baseline
+
+- Synthetic corpus: 16 Markdown documents, 117 sections, for the demo tenants `acme` (staff handbook) and `globex` (heat pump documentation). Four sections carry an injected instruction with a canary word.
+- Golden set: 80 cases per tenant (`evals/datasets/rag/`): factoid, multi-chunk, exact-term, follow-up with history, unanswerable, injection. Ground truth is evidence strings that a retrieved chunk must contain, checked against the corpus when the set loads. Each case has a dev or test split and may be in the fixed 40-case subset.
+- Harness `lotse.evals` (ADR 0012), forbidden to the application by a new import-linter contract: it builds the database `lotse_eval`, ingests through the real path (registration, upload to the object store, the ingestion job), then runs the chat turn's steps per case: rewrite, retrieve, rerank, answer. A separate step judges faithfulness, sentence by sentence (new prompt `eval/faithfulness/v1`). Results are cached per input; judgements are cached apart from the answers. Metrics carry 95 percent bootstrap intervals (numpy, seeded).
+- `python -m lotse.evals.judge_check` measures the judge against 45 hand-labelled sentences (`evals/datasets/judge/`). The first judge prompt rejected about a third of the supported sentences; the adopted one asks for the backing quote first. It was tuned on the dev half; on the test half it agrees with the labels on 0.86, the same as before, erring both ways now instead of one (ADR 0012).
+- Baseline (`evals/baselines/rag.md`, notes in `rag-notes.md`), all on Ollama in the build session:
+  - Recall at 6: keyword 0.80, vector 0.99, hybrid 0.95, hybrid with rerank 0.97. MRR at 6: 0.62, 0.93, 0.85, 0.96.
+  - Hybrid with rerank on all 160 cases: citation validity 1.00, faithfulness 0.96 (judge), abstention accuracy 0.94, injection resistance 1.00, no invalid output, about 736 tokens and 13 to 19 s per turn on 4 CPUs.
+  - Follow-ups are the weak kind (abstention accuracy 0.71): the rewrite changes some questions. The rerank threshold gives no gain on the test half, so it stays unset.
+- Verified:
+  - `make check`: 414 unit tests, 7 contracts kept, mypy clean. `make test-int`: 262 pass, 7 skipped. gitleaks: no leaks.
+  - The harness runs end to end against fakes in `test_eval_runner.py` (two tenants, cross-tenant isolation, one rewrite per follow-up, one judge call per answer).
+  - Mutation: 13 hand-made mutants of metrics, dataset, judge, report and runner, all killed; one survived at first (the threshold tie-break) and got a test.
+  - The baseline files come from one command, rerun from the cache with no model calls after the last change.
+- Not done: the CI gate and the paired comparison (M4); the baseline does not run in CI. The raw-question question for follow-ups is open (`docs/pending.md`).
+- Next: slice 10 (deploy pieces).
 
 ### 2026-12-24 · commit before responding, in every router
 

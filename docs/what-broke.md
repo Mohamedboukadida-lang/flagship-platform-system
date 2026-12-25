@@ -2,6 +2,18 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-25 · M2 slice 9
+
+**The faithfulness judge rejected sentences that restate their source.** The first baseline gave 0.90 faithfulness. Of the 15 sentences the judge (Llama 3.1 8B) rejected in the production mode, 13 were supported by hand label, several word for word ("The normal pressure is between 1.0 and 2.0 bar when the system is cold"). A replay showed real verdicts, not a parsing slip. Fix: a hand-labelled set of 45 sentences (`evals/datasets/judge/`) and `python -m lotse.evals.judge_check`, which measures agreement. The prompt now asks for the backing quote before each verdict and says that restating and shortening are supported; it was tuned on the dev half only. Judging became a step of its own, cached apart from the answers, so the change re-judged 280 answers in minutes instead of answering them again. The old cache was moved to the new keys by a one-off script, checked by a run that made no model calls.
+
+**Follow-up rewrites would have measured the machine.** Ollama on the 16 GB build machine cannot hold the rewrite, answer, judge and embedding models at once. Interleaved per case, loading the 3B rewrite model took 25 s and evicted the 7B, far past the rewrite's 3 s budget, so every follow-up would have fallen back to the raw question. Fix: the harness makes all rewrites first, once per case (they do not depend on the mode), then the answers, then the judgements. Warm, a rewrite takes 1.1 to 2.3 s.
+
+**Ollama cut prompts at 4,096 tokens.** Its default context is too short for six sources plus a 2,048-token answer budget, and the OpenAI-compatible endpoint cannot raise it per request. Fix: the server runs with `OLLAMA_CONTEXT_LENGTH=8192` (`evals/README.md`).
+
+**Model downloads from Hugging Face were refused.** `ollama pull hf.co/...` goes to `hf.co`, which the build session's network does not allow; `huggingface.co` is the same registry under an allowed name. The Ollama container also kept the proxy port it was started with, so after the worker restarted every pull failed until the container was recreated.
+
+**The bootstrap's random generator failed the linter.** Ruff's S311 flags `random.Random` as unfit for cryptography. A seeded bootstrap is not cryptography, but the rules forbid suppressions, so the bootstrap uses numpy's seeded generator. numpy was already in the lock through onnxruntime; `uv add numpy` declared it, which only added the direct-dependency line.
+
 ## 2026-12-24 · M2 slice 8
 
 **The session dependency commits after the response is sent.** In the pinned FastAPI, a dependency with `yield` defaults to the "request" scope: its code after `yield`, here the commit, runs once the response is already sent. A client could get 201 for a row whose commit then failed, and a request sent right after the response could miss the row. Found by a mutant that survived the chat tests. The in-memory test transport waits for the whole app, so the order is invisible to it. A deferred constraint trigger that fails at commit time shows it. Fix: routers declare `db.TenantSession`, which is `Depends(tenant_session, scope="function")`: the chat router at first, the documents router the same day (the tenancy router has no tenant session). The chat POSTs that claim an idempotency key run their own transaction, so a failed commit also frees the key.

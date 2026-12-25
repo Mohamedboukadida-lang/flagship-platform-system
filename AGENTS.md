@@ -16,7 +16,7 @@ M0 (walking skeleton) is code complete and verified locally. It has **not** been
 
 ## Commands
 
-All run from the repository root and were verified on 2026-11-16.
+All run from the repository root and were verified on 2026-11-16, the two evaluation commands on 2026-12-25.
 
 | Task | Command |
 | --- | --- |
@@ -34,6 +34,8 @@ All run from the repository root and were verified on 2026-11-16.
 | Smoke test, local | `API_URL=http://localhost:8000 AUTH_URL=http://localhost:8080/auth SMOKE_PASSWORD=demo_dev deploy/smoke.sh` |
 | Chart | `helm lint deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml` |
 | Terraform | `terraform fmt -check -recursive deploy/terraform`, then `validate` and `test` in `envs/demo` |
+| RAG baseline (needs `make up` and Ollama with the models in `evals/README.md`; hours without the cache) | `LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag` |
+| Check the faithfulness judge against hand labels (before changing its prompt or model) | `uv run python -m lotse.evals.judge_check` |
 
 CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, gitleaks and `make audit`, an image build, and the Terraform and Helm checks. A change is acceptable only when these pass.
 
@@ -44,6 +46,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 ## Hazards
 
 - The tests drop and recreate a database named `lotse_test` on the Postgres at `127.0.0.1:5432`. They never touch `lotse`.
+- `python -m lotse.evals.rag` drops and recreates `lotse_eval` on the same server, and refuses the app's own database name.
 - `docker compose down -v` deletes the local database.
 - Migrations and the seed connect as the Postgres superuser, which bypasses row-level security. Never use that connection in a request path.
 - Role passwords are set once, when the Postgres volume is first created. Changing them in `.env` afterwards does nothing.
@@ -82,7 +85,9 @@ In use: Python 3.12 with uv, FastAPI, Pydantic v2, SQLAlchemy 2 async on asyncpg
 
 Object store: S3 in AWS, RustFS locally and in CI (boto3, only in `core/storage.py`).
 
-Planned by the spec, not installed yet: LangGraph, the React console, Ollama.
+Ollama serves every model tier (ADR 0009). It is not in `compose.yaml`: it runs by hand for evaluations (`evals/README.md`).
+
+Planned by the spec, not installed yet: LangGraph, the React console.
 
 ## Layout (directories without files yet are created when their first real file lands)
 

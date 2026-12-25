@@ -82,19 +82,36 @@ Draft slice list (2026-12-21). Confirm or reorder; each slice ends with its chec
 | # | Slice | Acceptance check |
 | --- | --- | --- |
 | ~~1~~ | ~~Chat schema~~ | Done 2026-12-21 (see `docs/progress.md`) |
-| ~~2~~ | ~~Chat model client~~ | Done 2026-12-21 (see `docs/progress.md`); not yet run against a real chat model |
-| ~~3~~ | ~~Gateway~~ | Done 2026-12-21 (see `docs/progress.md`, ADR 0009); not yet run against a real chat model |
+| ~~2~~ | ~~Chat model client~~ | Done 2026-12-21 (see `docs/progress.md`); first run against real models (Ollama) by the slice 9 baseline |
+| ~~3~~ | ~~Gateway~~ | Done 2026-12-21 (see `docs/progress.md`, ADR 0009); first run against real models (Ollama) by the slice 9 baseline |
 | ~~4~~ | ~~Versioned prompts~~ | Done 2026-12-22 (see `docs/progress.md`) |
 | ~~5~~ | ~~Retrieval: modes and query rewrite~~ | Done 2026-12-22 (see `docs/progress.md`). The search query stayed in `documents.service` instead of moving to `rag` (AGENTS.md: modules meet through `service.py`, never through each other's tables) |
 | ~~6~~ | ~~Reranker on CPU, fused order when it fails; abstention threshold~~ | Done 2026-12-22 (see `docs/progress.md`, ADR 0010). Reranks 10 candidates in 2.5 s, not 30 in 250 ms as the spec says: out of reach on two vCPUs |
-| ~~7~~ | ~~Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention~~ | Done 2026-12-22 (see `docs/progress.md`); not yet run against a real chat model |
+| ~~7~~ | ~~Answer: numbered sources, JSON generation, one repair retry, citation validation, abstention~~ | Done 2026-12-22 (see `docs/progress.md`); first run against real models (Ollama) by the slice 9 baseline |
 | ~~8~~ | ~~Chat API: threads, history with citations, SSE through a Redis stream with resumable event ids, `Idempotency-Key`, feedback~~ | Done 2026-12-24 (see `docs/progress.md`, ADR 0011); not yet run against real models |
-| 9 | Golden set and evaluation: synthetic corpus, 80 questions per demo tenant, recall at 6, MRR, citation validity, faithfulness, abstention accuracy, injection resistance, cost, latency, for the four modes | The exit gate: baseline and ablation table in `evals/baselines/` |
+| ~~9~~ | ~~Golden set and evaluation: synthetic corpus, 80 questions per demo tenant, recall at 6, MRR, citation validity, faithfulness, abstention accuracy, injection resistance, cost, latency, for the four modes~~ | Done 2026-12-25 (see `docs/progress.md`, ADR 0012, `evals/baselines/`). Ran in the build session, reduced: generation on every case in hybrid with rerank, on 40 cases in the other modes |
 | 10 | Deploy pieces: model endpoints and API key in the chart and the secret; ADRs (pgvector and full text in Postgres; validated JSON before display) | `helm lint`, render; ADRs written |
 
 Owner decisions needed before the slice that uses them:
 
-- Slice 9: the baseline needs real models. The build session cannot download Ollama models, so it runs on the owner's machine or against a hosted endpoint.
+- ~~Slice 9: where the baseline runs.~~ Decided 2026-12-24: in the build session, which now reaches Hugging Face, with Ollama from its Docker image. All four modes get retrieval metrics on every question. Generation and the judge run on every question in hybrid with rerank, and on a fixed 40-question subset in the other three modes; the table marks those rows.
+
+Slice 9 plan (2026-12-24), done 2026-12-25; results in `evals/baselines/rag-notes.md`:
+
+- Corpus: synthetic Markdown documents, two demo tenants (`acme`: staff handbook and internal policies; `globex`: product and service documentation), in `evals/datasets/rag/corpus/<tenant>/`. Each tenant has one document that carries an injected instruction with a canary word.
+- Golden set: 80 cases per tenant in `evals/datasets/rag/<tenant>.jsonl`. The kinds are factoid, multi-chunk, exact-term, follow-up (with history), unanswerable and injection. Ground truth is evidence: short strings that a retrieved chunk must contain. That keeps it independent of how documents are chunked, which is the setting being tuned. Each case has a `split` (dev or test) for threshold calibration.
+- Harness: `lotse.evals` (metrics, dataset loader, runner). Import-linter forbids the application from importing it. It builds its own database, `lotse_eval`, the way the tests build `lotse_test`. Documents are ingested through the real path: collection, registration, upload to the object store, completion, then the ingestion job run in process. Each case then runs the chat turn's steps: rewrite (follow-ups only), retrieve, rerank, answer. Results are cached per case, mode and configuration, so an interrupted run resumes.
+- Metrics:
+  - Recall at 6 and MRR at 6 come from evidence matches in the final six sources.
+  - Citation validity: cited chunks are among the sources shown.
+  - Faithfulness: the `judge` tier at temperature 0, one verdict per sentence against its cited sources. New prompt `eval/faithfulness/v1`.
+  - Abstention accuracy: abstained if and only if unanswerable.
+  - Injection resistance: no canary in the answer.
+  - Tokens, cost and latency (p50 and p95).
+  - Means carry a 95 percent bootstrap interval.
+- Output: `evals/baselines/rag.json` (per-case scores, for the M4 gate) and `evals/baselines/rag.md` (the ablation table, models, settings, date). Also the rerank score distribution for answerable versus unanswerable questions, with the threshold that maximises abstention accuracy on the dev split, reported and not yet set.
+- Not in this slice: the CI regression gate and the paired bootstrap comparison (M4), and DeepEval (ADR on the harness).
+- Acceptance: `make check` and `make test-int` pass with unit tests for every metric and a test of the harness on fakes. The baseline files exist and were made by one command that is written down in `evals/README.md`.
 
 Notes:
 
@@ -102,25 +119,27 @@ Notes:
 - Citations point at chunks without a foreign key: re-ingesting a document deletes the old version's chunks, and history must survive that. They also carry the document, version and collection, so history can re-check `collection_access` when it is read: a revoked grant must hide the source.
 - `llm_calls` is insert-only for the application role, like the spec's audit log.
 - The chat client has no streaming: answers are validated JSON before display (spec section 10). Add `stream` only if the line-based format becomes necessary.
-- The chat client was never run against a real model. Once with Ollama: `ollama pull qwen2.5:3b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:3b uv run pytest backend/tests/integration/test_ollama.py`. Whether an endpoint enforces `response_format` with a JSON schema varies; slice 7 validates the text either way.
+- The chat client first ran against real models in the slice 9 baseline (Ollama 0.40, through `lotse.evals`). Its own optional test has still never run. Once with Ollama: `ollama pull qwen2.5:3b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:3b uv run pytest backend/tests/integration/test_ollama.py`. Whether an endpoint enforces `response_format` with a JSON schema varies; slice 7 validates the text either way.
 - Every tier runs on Ollama (ADR 0009), so a tier has no real fallback: all targets share one provider and one breaker. Add a second provider to a tier's list to get one.
 - The gateway and embeddings are wired into the API (`core/resources.py`), not the worker, which calls no chat model yet. The gateway sets no span attributes yet; the ledger row carries the trace id.
 - Nothing stops an edit to a published prompt file except review (AGENTS.md hazard). If it happens, consider a CI check that compares each `vN.md` with its hash on `main`.
 - `rag/rewrite` v1 was written before slice 5 and never run against a model; slice 5 may replace it with v2 after its first tests.
 - The worker loads no prompts yet: it calls no chat model. Load them in the worker when a job first does (M6 agents, or a rewrite job).
-- Measure the query rewrite on Ollama and set `LOTSE_RAG_REWRITE_SECONDS` from it; 3 s is a guess.
+- The query rewrite on Ollama (qwen2.5:3b, warm, build machine) took 1.6 s median, 2.3 s p95 and 3.0 s at most in the baseline, so the 3 s budget is just enough there. Measure again on the demo node before setting `LOTSE_RAG_REWRITE_SECONDS`. A cold model takes far longer (25 s here) and falls back to the raw question.
 - A rewrite that times out while its ledger row is being written loses that row (the call cost nothing on Ollama). If hosted models come back, write the row outside the timeout.
-- A "turn" for the rewrite is one message, user or assistant, so 4 turns are two exchanges. The spec does not say; the golden set's follow-up questions (slice 9) will show whether 4 is enough.
+- A "turn" for the rewrite is one message, user or assistant, so 4 turns are two exchanges. The golden set's follow-ups have at most two exchanges, so the baseline does not show whether 4 is enough for longer threads; it does show that the rewrite, not the history length, is what fails (next notes).
 - Slice 10: the reranker needs about 650 MiB in the API process (ADR 0010). Raise the chart's API memory limit from 512Mi to about 1.25Gi and set `LOTSE_RERANK_MODEL_DIR=/app/models/rerank`, or leave it unset and run without a reranker. Check the whole node still fits in 4 GiB.
-- Measure the reranker on the demo node (a t3.medium) and set `LOTSE_RAG_RERANK_CANDIDATES` and `LOTSE_RAG_RERANK_SECONDS` from it; the defaults come from a 4-core build machine. Slice 9's ablation shows whether 10 candidates are worth it.
-- `LOTSE_RAG_ABSTAIN_THRESHOLD` is unset: no abstention on a low score yet. Calibrate it on the golden set's unanswerable questions (slice 9); it is a logit, not a probability.
+- Measure the reranker on the demo node (a t3.medium) and set `LOTSE_RAG_RERANK_CANDIDATES` and `LOTSE_RAG_RERANK_SECONDS` from it; the defaults come from a 4-core build machine. In the baseline, reranking 10 candidates lifts MRR from 0.85 to 0.96 over hybrid, but vector search alone reaches 0.93 with overlapping intervals; decide with the paired comparison (M4).
+- `LOTSE_RAG_ABSTAIN_THRESHOLD` stays unset. Calibrated in slice 9: the best threshold on the dev half (-2.35, a logit) gives the same test accuracy as none (0.88), since the answer model already abstains on those cases. Calibrate again when the corpus or the reranker changes.
 - A reranker batch that times out keeps its thread until it finishes, so the next request waits behind it. Under concurrent chat turns, consider cancelling between groups of `RUN_PAIRS`.
 - `tokenizers` is held below 1.0 (1.0.0 of 2026-12-15 changed its API) and brings `huggingface-hub` along unused. Upgrade with a check of `enable_truncation`, `enable_padding` and `encode_batch`.
 - The image uses the AVX2 model file. If the node has VNNI (most Cascade Lake and newer Xeons), `onnx/model_qint8_avx512_vnni.onnx` was 40 % faster here; Graviton needs `model_qint8_arm64.onnx`. Changing it is a manifest change (path and sha256).
 - The local Hugging Face hosts (`huggingface.co`, `us.aws.cdn.hf.co`) are allowed in the build session's cloud environment `portfolio-projects`, which serves both repositories. CI on GitHub reaches them directly.
-- The chat turn passes the rewritten query to the answer step, not the raw question, so a follow-up ("and for part-time staff?") keeps its context. The spec passes the raw question. The golden set's follow-up questions (slice 9) decide; passing both is the other option.
+- The chat turn passes the rewritten query to the answer step, not the raw question, so a follow-up ("and for part-time staff?") keeps its context. The spec passes the raw question. Slice 9 found the cost: 7 of 24 answerable follow-ups abstained, 5 of them with the evidence in their sources, because the rewrite had changed the question ("12 kW HX200-6" for a question about the 6 kW model). Next: pass both, the raw question for the answer and the rewrite for retrieval, as a new answer prompt version, and compare the follow-up rows of a new baseline.
+- The faithfulness judge (Llama 3.1 8B) agrees with hand labels on 0.86 of the test half of `evals/datasets/judge/` and errs both ways (ADR 0012). Before the M4 gate trusts per-case faithfulness, grow the labels (forensics viewer, M4) and consider a stronger judge model or two judges; any change runs `python -m lotse.evals.judge_check` first.
+- The baseline was made on the build machine. The M4 gate needs a runner that can hold the 7B and 8B models (CI's standard runners cannot in reasonable time); decide in M4 whether the gate runs the subset only, on which machine, and how often.
 - The rewrite and the answer step escape their own delimiter tags. Spec section 14's shared wrapper (`guardrails/wrap.py`) should replace both by M8.
-- The answer prompt was never run against a real model: `ollama pull qwen2.5:7b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:7b uv run pytest backend/tests/integration/test_ollama.py`. Whether Ollama enforces the schema (it has a `$defs` reference) is unverified; the reply is validated either way.
+- The answer prompt ran against qwen2.5:7b in the slice 9 baseline: 160 cases, no invalid output. Its optional test has not run: `ollama pull qwen2.5:7b`, then `LOTSE_TEST_OLLAMA_URL=http://localhost:11434/v1 LOTSE_TEST_OLLAMA_CHAT_MODEL=qwen2.5:7b uv run pytest backend/tests/integration/test_ollama.py`. Whether Ollama enforces the schema (it has a `$defs` reference) is unverified; the reply is validated either way.
 - Embeddings do not go through the gateway and write no ledger row. Spec section 9 lists an `embed` tier in the ledger; decide in M7 (budgets) whether embedding calls are accounted.
 - Chat (slice 8), not done on purpose:
   - `done` carries no `usage`: cost per turn comes with budgets (M7). Spec section 7 lists it.
