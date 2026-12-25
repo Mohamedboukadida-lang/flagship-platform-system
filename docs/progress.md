@@ -20,6 +20,21 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-25 · raw question in the answer step: tried, not adopted; harness cache keys fixed
+
+- Goal: the answer step gets the user's own question (with the conversation and the rewrite), since the rewrite distorted some follow-ups in the slice 9 baseline. Acceptance: follow-up abstention accuracy on the test half rises, no other kind drops.
+- Result: not met, so not adopted. On the 12 dev follow-ups three prompt variants each fixed some cases and broke others; the best one, run on all 160 cases with v1's rewrites, gave follow-ups 9 of 12 (dev) and 7 of 12 (test) against 9 and 8, and answered one unanswerable question with an unsupported inference. The answer path is unchanged; `rag/answer/v2` was never committed. Details in `docs/pending.md`.
+- The first full run of v2 was not comparable: the 3B rewrite model loaded cold and the first nine follow-ups timed out to the raw question. That showed two cache-key flaws (`docs/what-broke.md`), now fixed:
+  - `runner.rewrite_key`: a rewrite is keyed by its own inputs, no longer by the answer prompt.
+  - `runner.record_key`: a record names the rewrite it was made from.
+  - `runner.warm_up`: one untimed rewrite before the timed ones.
+  - The cache was moved to the new keys by a one-off script.
+- Verified:
+  - `make check`: 414 unit tests, 7 contracts kept. `make test-int`: 263 pass, 7 skipped. gitleaks: no leaks.
+  - New test of both keys (which inputs change them and which do not); the harness test covers the warm-up. Six mutants of the keys and the warm-up, all killed.
+  - The committed baseline rebuilds from the re-keyed cache with no model call and no change to `rag.md` or `rag.json`.
+- Next: slice 10 (deploy pieces). A better rewrite stays open in `docs/pending.md`.
+
 ### 2026-12-25 · M2 slice 9: golden set and evaluation baseline
 
 - Synthetic corpus: 16 Markdown documents, 117 sections, for the demo tenants `acme` (staff handbook) and `globex` (heat pump documentation). Four sections carry an injected instruction with a canary word.

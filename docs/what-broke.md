@@ -2,6 +2,12 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-25 · M2, trying the raw question in the answer step
+
+**A cold model timed out the first rewrites of a run.** The first baseline run for `rag/answer/v2` began with the 7B model loaded. Loading the 3B rewrite model took longer than the 3 s budget, so the first nine follow-ups fell back to the raw question, every later rewrite succeeded, and the run compared v2 on other inputs than v1 had. Fix: the harness makes one untimed rewrite before the timed ones (`runner.warm_up`). A cold model is real on the demo node too; it belongs in a latency measurement there, not in a comparison of prompts.
+
+**Cache keys missed one input and held one too many.** A case's record did not name the rewrite it was made from, so a rewrite that changed between runs would have been paired with an old answer. And the rewrite's key held every prompt hash, so changing the answer prompt re-made the rewrites, which let the cold start in. Fix: the record key carries the rewrite's query and fallback; the rewrite key holds only its own inputs (dataset, history turns, budget, tiers, rewrite prompt). A one-off script moved the cached results to the new keys, keeping only records made from the same rewrite as v1's.
+
 ## 2026-12-25 · M2 slice 9
 
 **The faithfulness judge rejected sentences that restate their source.** The first baseline gave 0.90 faithfulness. Of the 15 sentences the judge (Llama 3.1 8B) rejected in the production mode, 13 were supported by hand label, several word for word ("The normal pressure is between 1.0 and 2.0 bar when the system is cold"). A replay showed real verdicts, not a parsing slip. Fix: a hand-labelled set of 45 sentences (`evals/datasets/judge/`) and `python -m lotse.evals.judge_check`, which measures agreement. The prompt now asks for the backing quote before each verdict and says that restating and shortening are supported; it was tuned on the dev half only. Judging became a step of its own, cached apart from the answers, so the change re-judged 280 answers in minutes instead of answering them again. The old cache was moved to the new keys by a one-off script, checked by a run that made no model calls.
