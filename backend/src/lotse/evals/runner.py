@@ -207,6 +207,25 @@ def _usage(entries: Sequence[LedgerEntry]) -> dict[str, Any]:
     }
 
 
+_WARM_UP_SECONDS = 300.0
+
+
+async def warm_up(deps: Deps, principal: Principal, case: Case) -> None:
+    """One rewrite with a generous budget, its result thrown away, so that the timed rewrites
+    find the model loaded. Without it the first ones time out while the model loads, and
+    the run measures the machine (docs/what-broke.md, 2026-12-25)."""
+    ctx = CallContext(tenant_id=principal.tenant_id, user_id=principal.user_id)
+    await rag.rewrite(
+        deps.gateway,
+        deps.prompts,
+        ctx,
+        case.question,
+        [rag.Turn(turn.role, turn.content) for turn in case.history],
+        turns=max(len(case.history), 1),
+        budget_seconds=_WARM_UP_SECONDS,
+    )
+
+
 async def rewrite_case(
     deps: Deps, config: RunConfig, principal: Principal, case: Case
 ) -> dict[str, Any]:
@@ -354,6 +373,40 @@ async def judge_record(
 def cache_key(**parts: Any) -> str:
     """sha256 of everything a result depends on, so a change of any of it reruns the case."""
     return sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def rewrite_key(depends_on: Mapping[str, Any], rewrite_prompt: str, case: Case) -> str:
+    """The key of a case's rewrite: its own inputs only, not the answer prompt, the search or
+    the reranker, so that changing those reuses the rewrites and compares like with like."""
+    config: RunConfig = depends_on["config"]
+    return cache_key(
+        dataset=depends_on["dataset"],
+        history_turns=config.history_turns,
+        rewrite_seconds=config.rewrite_seconds,
+        tiers=depends_on["tiers"],
+        prompt=rewrite_prompt,
+        case=case.model_dump(),
+        step="rewrite",
+    )
+
+
+def record_key(
+    depends_on: Mapping[str, Any],
+    case: Case,
+    mode: Mode,
+    rewrite: Mapping[str, Any],
+    *,
+    generate: bool,
+) -> str:
+    """The key of a case's record in one mode. It names the rewrite the record was made
+    from: a record made from another rewrite is another result."""
+    return cache_key(
+        **depends_on,
+        case=case.model_dump(),
+        mode=mode,
+        generate=generate,
+        rewrite=[rewrite["query"], rewrite["fallback"]],
+    )
 
 
 class Cache:

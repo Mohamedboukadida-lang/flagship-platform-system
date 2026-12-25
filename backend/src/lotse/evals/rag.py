@@ -40,8 +40,11 @@ from lotse.evals.runner import (
     ingest,
     judge_record,
     judgeable,
+    record_key,
     rewrite_case,
+    rewrite_key,
     run_case,
+    warm_up,
 )
 from lotse.llm.client import OpenAICompatibleClient
 from lotse.llm.embeddings import open_embeddings
@@ -51,6 +54,7 @@ from lotse.llm.rerank import CrossEncoder, LocalReranker
 from lotse.llm.tiers import TierConfig
 from lotse.modules.documents.service import SEARCH_K
 from lotse.modules.ingestion.chunk import OVERLAP_TOKENS, TARGET_TOKENS
+from lotse.modules.rag.service import REWRITE_PROMPT
 from lotse.settings import MigrationSettings, Settings
 
 log = logging.getLogger(__name__)
@@ -150,6 +154,7 @@ async def evaluate(
         "search_k": SEARCH_K,
         "chunking": [TARGET_TOKENS, OVERLAP_TOKENS],
     }
+    rewrite_prompt = prompts.get(REWRITE_PROMPT).hash
     cache = Cache(args.cache)
 
     admin = db.create_engine(admin_url)
@@ -185,11 +190,15 @@ async def evaluate(
                     "ingested %s: %d documents, %d jobs", tenant.slug, len(tenant.documents), jobs
                 )
             rewrites = {}
+            warm = False
             for tenant in tenants:
                 for case in tenant.cases[: args.limit]:
-                    key = cache_key(**depends_on, case=case.model_dump(), step="rewrite")
+                    key = rewrite_key(depends_on, rewrite_prompt, case)
                     rewrite = cache.get(key)
                     if rewrite is None:
+                        if case.history and not warm:
+                            await warm_up(deps, principals[tenant.slug], case)
+                            warm = True
                         rewrite = await rewrite_case(deps, config, principals[tenant.slug], case)
                         cache.put(key, rewrite)
                     rewrites[case.id] = rewrite
@@ -206,7 +215,8 @@ async def evaluate(
             ]
             records: list[tuple[str, dataset.Tenant, dataset.Case, dict[str, Any]]] = []
             for number, (mode, tenant, case, generate) in enumerate(plan, start=1):
-                key = cache_key(**depends_on, case=case.model_dump(), mode=mode, generate=generate)
+                rewrite = rewrites[case.id]
+                key = record_key(depends_on, case, mode, rewrite, generate=generate)
                 record = cache.get(key)
                 cached = record is not None
                 if record is None:
@@ -216,7 +226,7 @@ async def evaluate(
                         principals[tenant.slug],
                         case,
                         mode,
-                        rewrites[case.id],
+                        rewrite,
                         generate=generate,
                     )
                     cache.put(key, record)

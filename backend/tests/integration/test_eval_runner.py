@@ -23,8 +23,11 @@ from lotse.evals.runner import (
     ingest,
     judge_record,
     judgeable,
+    record_key,
     rewrite_case,
+    rewrite_key,
     run_case,
+    warm_up,
 )
 from lotse.llm.client import Message
 from lotse.llm.embeddings import Embeddings
@@ -156,6 +159,8 @@ async def test_the_harness_ingests_runs_every_mode_and_scores(
         for tenant in tenants:
             principals[tenant.slug] = await add_tenant(superuser, tenant.slug)
             assert await ingest(deps, principals[tenant.slug], tenant) == len(tenant.documents)
+        follow_up = next(c for c in tenants[0].cases if c.history)
+        await warm_up(deps, principals["alpha"], follow_up)
         rewrites = {
             case.id: await rewrite_case(deps, config, principals[tenant.slug], case)
             for tenant in tenants
@@ -186,9 +191,10 @@ async def test_the_harness_ingests_runs_every_mode_and_scores(
         await platform.close()
         await superuser.dispose()
 
-    # One rewrite per case with history, shared by every mode; questions alone need none.
+    # The warm-up, then one rewrite per case with history, shared by every mode; questions
+    # alone need none.
     rewrites_made = [c for c in chat.calls if c.model == DEFAULT_TIERS["cheap"][0].model]
-    assert len(rewrites_made) == 1
+    assert len(rewrites_made) == 2
     assert await admin.fetchval("SELECT count(*) FROM documents WHERE status = 'ready'") == 3
     scores = {
         key: score(r, case, slug, judgements.get(key)) for key, (slug, case, r) in records.items()
@@ -239,3 +245,36 @@ def test_the_cache_returns_what_was_put_and_keys_change_with_any_part(tmp_path: 
     cache.put(key, {"ms": {"rewrite": 1}})
     assert cache.get(key) == {"ms": {"rewrite": 1}}
     assert [p.suffix for p in (tmp_path / "cache").iterdir()] == [".json"]
+
+
+def test_a_rewrite_is_keyed_by_its_own_inputs_and_a_record_by_its_rewrite(
+    tmp_path: Path,
+) -> None:
+    (case, *_) = dataset.load(write_dataset(tmp_path))[0].cases
+    depends_on = {
+        "dataset": "d1",
+        "config": RunConfig(4, 3.0, 6, 10, 2.5),
+        "tiers": {"cheap": ["m"]},
+        "prompts": {"rag/answer": "a1", "rag/rewrite": "r1"},
+        "reranker": ["x"],
+    }
+    key = rewrite_key(depends_on, "r1", case)
+    # The answer prompt, the reranker and the rerank settings do not touch the rewrite...
+    other_answer = {**depends_on, "prompts": {"rag/answer": "a2", "rag/rewrite": "r1"}}
+    other_rerank = {**depends_on, "reranker": ["y"], "config": RunConfig(4, 3.0, 4, 8, 1.0)}
+    assert rewrite_key(other_answer, "r1", case) == key
+    assert rewrite_key(other_rerank, "r1", case) == key
+    # ...its prompt, history length, budget and models do.
+    assert rewrite_key(depends_on, "r2", case) != key
+    assert rewrite_key({**depends_on, "config": RunConfig(2, 3.0, 6, 10, 2.5)}, "r1", case) != key
+    assert rewrite_key({**depends_on, "config": RunConfig(4, 5.0, 6, 10, 2.5)}, "r1", case) != key
+    assert rewrite_key({**depends_on, "tiers": {"cheap": ["n"]}}, "r1", case) != key
+
+    made = {"query": "carry-over of leave", "fallback": None}
+    record = record_key(depends_on, case, "vector", made, generate=True)
+    assert record_key(depends_on, case, "vector", dict(made), generate=True) == record
+    assert record_key(depends_on, case, "vector", {**made, "query": "x"}, generate=True) != record
+    timed_out = {**made, "fallback": "timeout"}
+    assert record_key(depends_on, case, "vector", timed_out, generate=True) != record
+    assert record_key(depends_on, case, "vector", made, generate=False) != record
+    assert record_key(other_answer, case, "vector", made, generate=True) != record
