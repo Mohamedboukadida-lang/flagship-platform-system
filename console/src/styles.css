@@ -1,0 +1,151 @@
+/* Plain, system-styled base. No framework: semantic HTML with a few layout rules. */
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  --line: color-mix(in srgb, currentColor 18%, transparent);
+  --muted: color-mix(in srgb, currentColor 65%, transparent);
+  --accent: #2f5fd0;
+}
+
+body {
+  margin: 0;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.75rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+header nav a {
+  margin-right: 1rem;
+}
+
+a[aria-current="page"],
+a[aria-current="true"] {
+  font-weight: 600;
+}
+
+main {
+  padding: 1rem 1.5rem 3rem;
+  max-width: 72rem;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0 1rem;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+[role="alert"] {
+  color: #b3261e;
+}
+
+/* Documents */
+
+.documents {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) 1fr;
+  gap: 2rem;
+}
+
+@media (width < 48rem) {
+  .documents {
+    grid-template-columns: 1fr;
+  }
+}
+
+.collections {
+  list-style: none;
+  padding: 0;
+}
+
+.collections li {
+  padding: 0.2rem 0;
+}
+
+.new-collection {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+
+.new-collection label {
+  display: grid;
+}
+
+.dropzone {
+  border: 2px dashed var(--line);
+  border-radius: 0.5rem;
+  padding: 1rem;
+}
+
+.dropzone.dragging {
+  border-color: var(--accent);
+}
+
+.uploads {
+  padding-left: 1.2rem;
+}
+
+.upload-failed {
+  color: #b3261e;
+}
+
+.summary {
+  color: var(--muted);
+  min-height: 1.5em;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 0.5rem;
+  margin-left: 0.4rem;
+  border-radius: 1rem;
+  border: 1px solid var(--line);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+td > .badge:first-child {
+  margin-left: 0;
+}
+
+.badge-ready {
+  border-color: #2e7d32;
+  color: #2e7d32;
+}
+
+.badge-processing {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.badge-failed {
+  border-color: #b3261e;
+  color: #b3261e;
+}
+
+.reason {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9em;
+}
