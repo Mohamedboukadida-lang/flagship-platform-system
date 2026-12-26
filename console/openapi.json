@@ -1329,6 +1329,13 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "sentences": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sentences"
+          },
           "citations": {
             "items": {
               "$ref": "#/components/schemas/CitationOut"

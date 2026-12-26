@@ -201,6 +201,8 @@ async def test_a_turn_streams_the_answer_and_stores_it_with_citations(
         "sources": 2,
         "rewrite_fallback": "no_history",
         "rerank_fallback": None,
+        # Where each sentence ends in `content`, so history can mark citations per sentence.
+        "sentence_ends": [29, 49],
     }
     rows = await admin.fetch(
         "SELECT sentence_idx, chunk_id, document_id, collection_id, version FROM citations "
@@ -228,7 +230,9 @@ async def test_history_shows_both_messages_with_readable_citations_only(
     assert response.status_code == 200
     question, answer = response.json()["items"]
     assert (question["role"], question["content"], question["citations"]) == ("user", QUESTION, [])
+    assert question["sentences"] == []
     assert answer["role"] == "assistant"
+    assert answer["sentences"] == ["Staff get two days per month.", "It accrues monthly."]
     assert [(c["sentence"], c["document_id"], c["title"]) for c in answer["citations"]] == [
         (0, str(document), "Leave policy"),
         (1, str(document), "Leave policy"),
@@ -387,6 +391,9 @@ async def test_no_sources_abstains_with_a_fixed_reply_and_no_model_call(
     )
     assert content == ABSTENTION
     assert json.loads(meta)["abstained"] == "no_candidates"
+    assert json.loads(meta)["sentence_ends"] == []
+    answer = (await chat.call("GET", f"/chat/threads/{thread}/messages")).json()["items"][1]
+    assert (answer["content"], answer["sentences"]) == (ABSTENTION, [])
 
 
 async def test_a_replay_whose_stream_is_gone_says_so_at_once(

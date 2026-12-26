@@ -366,6 +366,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Sentences */
+            sentences?: string[];
             /** Citations */
             citations?: components["schemas"]["CitationOut"][];
         };

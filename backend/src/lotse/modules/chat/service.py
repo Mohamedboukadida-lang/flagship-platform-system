@@ -15,6 +15,7 @@ import binascii
 import json
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -51,6 +52,27 @@ log = logging.getLogger(__name__)
 # The stored and streamed reply when the sources hold no answer; the reason is in `meta`,
 # so the console can say more, in the user's language.
 ABSTENTION = "I could not find an answer to this in your documents."
+
+
+def sentence_ends(texts: Sequence[str]) -> list[int]:
+    """Where each sentence ends in `" ".join(texts)`, the stored answer's content."""
+    ends: list[int] = []
+    end = -1
+    for text_ in texts:
+        end += 1 + len(text_)
+        ends.append(end)
+    return ends
+
+
+def split_sentences(content: str, ends: Sequence[int] | None) -> list[str]:
+    """The sentences of a stored answer, cut at its recorded ends. Empty for a user message,
+    an abstention, and an answer stored before ends were recorded."""
+    sentences: list[str] = []
+    start = 0
+    for end in ends or ():
+        sentences.append(content[start:end])
+        start = end + 1
+    return sentences
 
 
 def stream_key(message_id: UUID) -> str:
@@ -204,7 +226,9 @@ async def list_messages(
     rows = (
         await session.execute(
             text(
-                "SELECT id, role, content, created_at FROM messages WHERE thread_id = :thread "
+                "SELECT id, role, content, created_at, "
+                "ARRAY(SELECT jsonb_array_elements_text(meta->'sentence_ends'))::int[] AS ends "
+                "FROM messages WHERE thread_id = :thread "
                 "AND (CAST(:cursor AS uuid) IS NULL OR id > CAST(:cursor AS uuid)) "
                 "ORDER BY id LIMIT :limit"
             ),
@@ -240,6 +264,7 @@ async def list_messages(
             role=r.role,
             content=r.content,
             created_at=r.created_at,
+            sentences=split_sentences(r.content, r.ends),
             citations=by_message.get(r.id, []),
         )
         for r in page
@@ -396,6 +421,11 @@ async def _answer(
         "sources": len(reranked.hits),
         "rewrite_fallback": rewritten.fallback,
         "rerank_fallback": reranked.fallback,
+        "sentence_ends": (
+            []
+            if result.abstained is not None
+            else sentence_ends([s.text for s in result.sentences])
+        ),
     }
     async with tenant_session_for(deps.sessions, principal.tenant_id, principal.user_id) as s:
         await s.execute(

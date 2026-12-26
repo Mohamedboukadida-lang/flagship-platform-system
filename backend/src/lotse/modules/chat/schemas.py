@@ -44,6 +44,9 @@ class MessageOut(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     created_at: datetime
+    # An answer's sentences, which `citations[].sentence` indexes; empty for a user message, an
+    # abstention, and an answer stored before sentences were recorded (then show `content`).
+    sentences: list[str] = Field(default_factory=list)
     # Only for sources the caller may still read: a revoked source hides the citation, not
     # the text.
     citations: list[CitationOut] = Field(default_factory=list)
