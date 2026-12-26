@@ -232,7 +232,7 @@ export interface components {
              * @default tenant
              * @enum {string}
              */
-            visibility: "tenant" | "restricted";
+            visibility?: "tenant" | "restricted";
         };
         /** CollectionOut */
         CollectionOut: {
@@ -324,7 +324,7 @@ export interface components {
              * Comment
              * @default
              */
-            comment: string;
+            comment?: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -442,7 +442,7 @@ export interface components {
              * Title
              * @default
              */
-            title: string;
+            title?: string;
         };
         /** ThreadOut */
         ThreadOut: {
@@ -483,7 +483,7 @@ export interface components {
              * @default PUT
              * @constant
              */
-            method: "PUT";
+            method?: "PUT";
             /** Headers */
             headers: {
                 [key: string]: string;
