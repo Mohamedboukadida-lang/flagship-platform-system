@@ -15,7 +15,9 @@ from lotse.modules.documents.schemas import (
     CollectionPage,
     DocumentCreate,
     DocumentOut,
+    DocumentPage,
     DocumentRegistered,
+    PassageOut,
 )
 
 router = APIRouter(tags=["documents"])
@@ -48,6 +50,30 @@ async def create_collection(
     body: CollectionCreate, principal: PrincipalDep, session: SessionDep
 ) -> CollectionOut:
     return await service.create_collection(session, principal, body)
+
+
+@router.get("/collections/{collection_id}/documents", response_model=DocumentPage)
+async def list_documents(
+    collection_id: UUID,
+    principal: PrincipalDep,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: Annotated[UUID | None, Query()] = None,
+) -> DocumentPage:
+    """The collection's documents, newest first, with their ingest status. Pass
+    `next_cursor` back as `cursor` for the next page."""
+    return await service.list_documents(
+        session, principal, collection_id, limit=limit, cursor=cursor
+    )
+
+
+@router.get("/documents/{document_id}/chunks/{chunk_id}", response_model=PassageOut)
+async def get_passage(
+    document_id: UUID, chunk_id: UUID, principal: PrincipalDep, session: SessionDep
+) -> PassageOut:
+    """The passage a citation points at. 404 once the caller may no longer read it, or once
+    re-ingesting the document removed it."""
+    return await service.get_passage(session, principal, document_id, chunk_id)
 
 
 @router.post(

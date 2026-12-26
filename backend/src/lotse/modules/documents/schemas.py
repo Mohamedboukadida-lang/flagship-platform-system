@@ -59,6 +59,13 @@ class DocumentOut(BaseModel):
     status: str
     current_version: int
     created_at: datetime
+    # Why ingestion failed, written for the uploader (migration 0005); set only when `failed`.
+    failure_reason: str | None = None
+
+
+class DocumentPage(BaseModel):
+    items: list[DocumentOut]
+    next_cursor: str | None
 
 
 class UploadOut(BaseModel):
@@ -74,3 +81,16 @@ class DocumentRegistered(BaseModel):
     document: DocumentOut
     # None when this file is already being ingested or is ready: nothing to upload.
     upload: UploadOut | None
+
+
+class PassageOut(BaseModel):
+    """The text a citation points at, for the console's citation popover."""
+
+    chunk_id: UUID
+    document_id: UUID
+    title: str
+    heading_path: str
+    content: str
+    version: int
+    # False once a newer version of the document is current: the answer quoted older text.
+    current: bool

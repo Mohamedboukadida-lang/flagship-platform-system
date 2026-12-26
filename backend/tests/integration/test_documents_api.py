@@ -303,6 +303,122 @@ async def test_collections_are_listed_in_pages(api: Api) -> None:
     assert second["next_cursor"] is None
 
 
+# The documents page (M3): a collection's documents, newest first.
+
+
+async def test_a_collections_documents_are_listed_newest_first_with_their_state(
+    api: Api, admin: asyncpg.Connection
+) -> None:
+    collection = await api.collection()
+    ids = [
+        (await api.register(collection, data=BODY + bytes([n]))).json()["document"]["id"]
+        for n in range(3)
+    ]
+    await admin.execute(
+        "UPDATE documents SET status = 'failed', failure_reason = 'The PDF is encrypted.' "
+        "WHERE id = $1",
+        UUID(ids[0]),
+    )
+    await admin.execute("UPDATE documents SET status = 'deleted' WHERE id = $1", UUID(ids[1]))
+
+    response = await api.call("GET", f"/v1/collections/{collection}/documents")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [(d["id"], d["status"], d["failure_reason"]) for d in body["items"]] == [
+        (ids[2], "pending", None),
+        (ids[0], "failed", "The PDF is encrypted."),
+    ]
+    assert body["items"][0]["title"] == "Leave policy"
+    assert body["items"][0]["current_version"] == 0  # none until an ingestion finishes
+    assert body["next_cursor"] is None
+
+
+async def test_a_collections_documents_are_listed_in_pages(api: Api) -> None:
+    collection = await api.collection()
+    ids = [
+        (await api.register(collection, data=BODY + bytes([n]))).json()["document"]["id"]
+        for n in range(3)
+    ]
+    path = f"/v1/collections/{collection}/documents"
+    first = (await api.call("GET", path, params={"limit": 2})).json()
+    assert [d["id"] for d in first["items"]] == [ids[2], ids[1]]
+    assert first["next_cursor"] == ids[1]
+    second = (
+        await api.call("GET", path, params={"limit": 2, "cursor": first["next_cursor"]})
+    ).json()
+    assert [d["id"] for d in second["items"]] == [ids[0]]
+    assert second["next_cursor"] is None
+    assert (await api.call("GET", path, params={"cursor": "nope"})).status_code == 422
+
+
+async def test_documents_of_a_collection_the_caller_cannot_see_are_404(api: Api) -> None:
+    collection = await api.collection()
+    await api.register(collection)
+    restricted = await api.collection("Board minutes", sub="sub-alice", visibility="restricted")
+    path = "/v1/collections/{}/documents"
+    other = await api.call("GET", path.format(collection), "sub-bob", "tenant-b")
+    hidden = await api.call("GET", path.format(restricted))
+    unknown = await api.call("GET", path.format("00000000-0000-7000-8000-000000000000"))
+    assert other.status_code == hidden.status_code == unknown.status_code == 404
+
+
+# The citation popover (M3): the passage a citation points at.
+
+
+async def stored_chunk(admin: asyncpg.Connection, document: str) -> str:
+    """Marks the document ready at version 1 with one chunk, as an ingestion would."""
+    row = await admin.fetchrow(
+        "SELECT tenant_id, collection_id FROM documents WHERE id = $1", UUID(document)
+    )
+    chunk = UUID("01900000-0000-7000-8000-000000000001")
+    await admin.execute(
+        "UPDATE documents SET status = 'ready', current_version = 1 WHERE id = $1",
+        UUID(document),
+    )
+    await admin.execute(
+        "INSERT INTO chunks (id, tenant_id, document_id, collection_id, version, ordinal, "
+        "heading_path, content, token_count, content_hash, embedding) "
+        "VALUES ($1, $2, $3, $4, 1, 0, 'Leave > Accrual', "
+        "'Staff accrue two days of leave per month.', 9, $5, $6::text::vector)",
+        chunk,
+        row["tenant_id"],
+        UUID(document),
+        row["collection_id"],
+        hashlib.sha256(b"chunk").digest(),
+        "[" + ",".join(["0.1"] * 768) + "]",
+    )
+    return str(chunk)
+
+
+async def test_a_cited_passage_is_returned_with_its_place_in_the_document(
+    api: Api, admin: asyncpg.Connection
+) -> None:
+    document = (await api.register(await api.collection())).json()["document"]["id"]
+    chunk = await stored_chunk(admin, document)
+    response = await api.call("GET", f"/v1/documents/{document}/chunks/{chunk}")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "chunk_id": chunk,
+        "document_id": document,
+        "title": "Leave policy",
+        "heading_path": "Leave > Accrual",
+        "content": "Staff accrue two days of leave per month.",
+        "version": 1,
+        "current": True,
+    }
+
+
+async def test_a_passage_that_is_gone_or_hidden_is_404(api: Api, admin: asyncpg.Connection) -> None:
+    document = (await api.register(await api.collection())).json()["document"]["id"]
+    chunk = await stored_chunk(admin, document)
+    path = f"/v1/documents/{document}/chunks/{chunk}"
+    other = await api.call("GET", path, "sub-bob", "tenant-b")
+    # Re-ingesting a document deletes the old version's chunks; the citation outlives them.
+    await admin.execute("DELETE FROM chunks WHERE id = $1", UUID(chunk))
+    gone = await api.call("GET", path)
+    assert other.status_code == gone.status_code == 404
+
+
 @pytest.mark.parametrize(
     "body",
     [

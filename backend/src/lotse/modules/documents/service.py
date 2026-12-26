@@ -34,7 +34,9 @@ from lotse.modules.documents.schemas import (
     CollectionPage,
     DocumentCreate,
     DocumentOut,
+    DocumentPage,
     DocumentRegistered,
+    PassageOut,
     UploadOut,
 )
 
@@ -50,7 +52,9 @@ def _access(principal: Principal) -> dict[str, Any]:
     return {"user": principal.user_id, "manage": "collections:manage" in principal.permissions}
 
 
-def _document(row: Any, status: str | None = None) -> DocumentOut:
+def _document(
+    row: Any, status: str | None = None, failure_reason: str | None = None
+) -> DocumentOut:
     return DocumentOut(
         id=row.id,
         collection_id=row.collection_id,
@@ -58,6 +62,7 @@ def _document(row: Any, status: str | None = None) -> DocumentOut:
         status=status or row.status,
         current_version=row.current_version,
         created_at=row.created_at,
+        failure_reason=failure_reason,
     )
 
 
@@ -80,6 +85,76 @@ async def list_collections(
     items = [CollectionOut.model_validate(r, from_attributes=True) for r in rows[:limit]]
     more = len(rows) > limit
     return CollectionPage(items=items, next_cursor=str(items[-1].id) if more else None)
+
+
+async def list_documents(
+    session: AsyncSession,
+    principal: Principal,
+    collection_id: UUID,
+    *,
+    limit: int,
+    cursor: UUID | None,
+) -> DocumentPage:
+    """A collection's documents, newest first (ids are UUIDv7), deleted ones left out."""
+    principal.require("documents:read")
+    visible = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM collections c WHERE c.id = :id "
+                "AND collection_access(c.visibility, c.id, :user, :manage, false)"
+            ),
+            {**_access(principal), "id": collection_id},
+        )
+    ).one_or_none()
+    if visible is None:
+        raise NotFound("collection not visible to the caller")
+    rows = (
+        await session.execute(
+            text(
+                "SELECT d.id, d.collection_id, d.title, d.status, d.current_version, "
+                "d.created_at, d.failure_reason FROM documents d "
+                "WHERE d.collection_id = :collection AND d.status <> 'deleted' "
+                "AND (CAST(:cursor AS uuid) IS NULL OR d.id < CAST(:cursor AS uuid)) "
+                "ORDER BY d.id DESC LIMIT :limit"
+            ),
+            {"collection": collection_id, "cursor": cursor, "limit": limit + 1},
+        )
+    ).all()
+    items = [_document(r, failure_reason=r.failure_reason) for r in rows[:limit]]
+    more = len(rows) > limit
+    return DocumentPage(items=items, next_cursor=str(items[-1].id) if more else None)
+
+
+async def get_passage(
+    session: AsyncSession, principal: Principal, document_id: UUID, chunk_id: UUID
+) -> PassageOut:
+    """The chunk a citation names, if the caller may still read it. Re-ingesting a document
+    deletes its old version's chunks, so an old citation can find nothing (404)."""
+    principal.require("documents:read")
+    row = (
+        await session.execute(
+            text(
+                "SELECT ch.id, ch.document_id, ch.version, ch.heading_path, ch.content, "
+                "d.title, d.current_version FROM chunks ch "
+                "JOIN documents d ON d.id = ch.document_id "
+                "JOIN collections c ON c.id = d.collection_id "
+                "WHERE ch.id = :chunk AND ch.document_id = :document AND d.status <> 'deleted' "
+                "AND collection_access(c.visibility, c.id, :user, :manage, false)"
+            ),
+            {**_access(principal), "chunk": chunk_id, "document": document_id},
+        )
+    ).one_or_none()
+    if row is None:
+        raise NotFound("passage not visible to the caller")
+    return PassageOut(
+        chunk_id=row.id,
+        document_id=row.document_id,
+        title=row.title,
+        heading_path=row.heading_path,
+        content=row.content,
+        version=row.version,
+        current=row.version == row.current_version,
+    )
 
 
 async def create_collection(
