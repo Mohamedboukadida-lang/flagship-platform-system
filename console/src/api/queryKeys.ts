@@ -6,4 +6,8 @@ export const queryKeys = {
   collections: (tenant: string) => ["tenant", tenant, "collections"] as const,
   documents: (tenant: string, collection: string) =>
     ["tenant", tenant, "collections", collection, "documents"] as const,
+  threads: (tenant: string) => ["tenant", tenant, "threads"] as const,
+  messages: (tenant: string, thread: string) =>
+    ["tenant", tenant, "threads", thread, "messages"] as const,
+  passage: (tenant: string, chunk: string) => ["tenant", tenant, "passages", chunk] as const,
 };

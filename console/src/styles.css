@@ -154,3 +154,129 @@ td > .badge:first-child {
   color: var(--muted);
   font-size: 0.9em;
 }
+
+/* Chat */
+
+.chat {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) 1fr;
+  gap: 2rem;
+}
+
+@media (width < 48rem) {
+  .chat {
+    grid-template-columns: 1fr;
+  }
+}
+
+.threads {
+  list-style: none;
+  padding: 0;
+}
+
+.threads li {
+  padding: 0.25rem 0;
+}
+
+.threads .when {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.new-chat {
+  display: inline-block;
+  margin-bottom: 0.5rem;
+}
+
+.messages {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.message {
+  padding: 0.5rem 0.9rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--line);
+  max-width: 48rem;
+}
+
+.message p {
+  margin: 0.3rem 0;
+}
+
+.message.user {
+  justify-self: end;
+  white-space: pre-wrap;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.marker {
+  font-size: 0.75em;
+  line-height: 1;
+  padding: 0.1em 0.35em;
+  margin-left: 0.15em;
+  border-radius: 0.3em;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.marker[aria-expanded="true"] {
+  background: var(--accent);
+  color: white;
+}
+
+.citation {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.9rem;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.citation h3 {
+  font-size: 1em;
+  margin: 0.2rem 0;
+}
+
+.citation blockquote {
+  margin: 0.5rem 0;
+  white-space: pre-wrap;
+}
+
+.heading-path,
+.note,
+.stage,
+.composer .hint {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.feedback {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.3rem;
+}
+
+.feedback button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.composer {
+  display: grid;
+  gap: 0.3rem;
+  max-width: 48rem;
+}
+
+.composer button {
+  justify-self: end;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

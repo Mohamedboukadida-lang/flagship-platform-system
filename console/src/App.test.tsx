@@ -57,6 +57,8 @@ function apiWith(tenants: TenantMembership[], permissions = MEMBER) {
         ? HttpResponse.json(me(tenant, permissions))
         : HttpResponse.json({ status: 403, detail: "Not allowed" }, { status: 403 });
     }),
+    // The chat page lists the user's chats.
+    http.get(`${BASE}/v1/chat/threads`, () => HttpResponse.json({ items: [], next_cursor: null })),
   );
   return requests;
 }
