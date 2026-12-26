@@ -1,5 +1,6 @@
 """Configuration from the environment (prefix LOTSE_). No defaults for anything secret."""
 
+import re
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
@@ -49,7 +50,11 @@ DEFAULT_TIERS: dict[Tier, list[LLMTarget]] = {
 class StorageSettings(BaseSettings):
     """The object store. Also used alone by `python -m lotse.core.storage`."""
 
-    model_config = SettingsConfigDict(env_prefix="LOTSE_", env_file=".env", extra="ignore")
+    # hide_input_in_errors, here and below: values in a settings error would show passwords
+    # and keys (database URLs, provider keys), and startup errors reach the logs.
+    model_config = SettingsConfigDict(
+        env_prefix="LOTSE_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     s3_bucket: str
     s3_region: str = "eu-central-1"
@@ -60,8 +65,20 @@ class StorageSettings(BaseSettings):
     s3_secret_access_key: SecretStr | None = None
 
 
+_PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9]*$")
+
+
 class Settings(StorageSettings):
-    model_config = SettingsConfigDict(env_prefix="LOTSE_", env_file=".env", extra="ignore")
+    # "__" reaches into nested values, so a provider's key can come from its own variable
+    # (a Secret) while the rest of LOTSE_LLM_PROVIDERS is plain configuration:
+    # LOTSE_LLM_PROVIDERS__hosted__API_KEY sets llm_providers["hosted"].api_key.
+    model_config = SettingsConfigDict(
+        env_prefix="LOTSE_",
+        env_file=".env",
+        extra="ignore",
+        env_nested_delimiter="__",
+        hide_input_in_errors=True,
+    )
 
     env: Literal["dev", "test", "demo", "prod"] = "dev"
     # Path prefix the API is served under, e.g. "/api" behind the ingress. Empty locally.
@@ -140,6 +157,16 @@ class Settings(StorageSettings):
     llm_prices_as_of: date = date(2026, 12, 21)
 
     @model_validator(mode="after")
+    def _provider_names_survive_the_environment(self) -> Self:
+        # Variable names are case-folded, so "OpenAI" could never receive its key.
+        for name in self.llm_providers:
+            if not _PROVIDER_NAME.fullmatch(name):
+                raise ValueError(
+                    f"llm_providers: name {name!r} must be lower-case letters and digits"
+                )
+        return self
+
+    @model_validator(mode="after")
     def _every_tier_has_a_known_target(self) -> Self:
         for tier in TIERS:
             targets = self.llm_tiers.get(tier)
@@ -167,6 +194,8 @@ def get_settings() -> Settings:
 class MigrationSettings(BaseSettings):
     """What migrations and the seed need: the admin URL and nothing else."""
 
-    model_config = SettingsConfigDict(env_prefix="LOTSE_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="LOTSE_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     migrations_database_url: str
