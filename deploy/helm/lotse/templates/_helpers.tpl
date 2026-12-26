@@ -66,10 +66,24 @@ capabilities:
   value: postgresql://lotse_platform:$(LOTSE_PLATFORM_DB_PASSWORD)@{{ $db }}:5432/lotse
 {{- end -}}
 
+{{/* The in-cluster Ollama's OpenAI-compatible base URL. */}}
+{{- define "lotse.ollamaUrl" -}}
+http://{{ include "lotse.name" . }}-ollama:11434/v1
+{{- end -}}
+
+{{/* Chat providers: the values, else the in-cluster Ollama as "ollama", else none (empty). */}}
+{{- define "lotse.providerValues" -}}
+{{- if .Values.llm.providers -}}
+{{- toJson .Values.llm.providers -}}
+{{- else if .Values.ollama.enabled -}}
+{{- toJson (dict "ollama" (dict "baseUrl" (include "lotse.ollamaUrl" .))) -}}
+{{- end -}}
+{{- end -}}
+
 {{/* LOTSE_LLM_PROVIDERS without keys. Names must survive case-folded variable names. */}}
 {{- define "lotse.llmProviders" -}}
 {{- $out := dict -}}
-{{- range $name, $provider := .Values.llm.providers -}}
+{{- range $name, $provider := (include "lotse.providerValues" . | fromJson) -}}
 {{- if not (regexMatch "^[a-z][a-z0-9]*$" $name) -}}
 {{- fail (printf "llm.providers: name %q must be lower-case letters and digits" $name) -}}
 {{- end -}}

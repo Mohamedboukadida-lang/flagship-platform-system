@@ -6,7 +6,7 @@ Rules: never use root credentials. Read every `terraform plan` before `apply`. N
 
 ## What it costs
 
-One `t3.medium` with a 30 GB disk and an Elastic IP: roughly 40 USD a month running all the time, far less if stopped outside demo hours (the disk and the address still cost a little). A budget alarm emails at 80 percent of `monthly_budget_usd` (default 30).
+One `m7i.xlarge` (16 GiB, needed for the models, ADR 0015) with a 50 GB disk and an Elastic IP. On demand it costs about 0.24 USD an hour (third-party price trackers, 2026-12-26; check the AWS price list before the first apply), so about 176 USD a month running all the time. **Keep it stopped outside demo hours** ("Stop and start" below): the disk and the address cost about 8 USD a month on their own (estimate), which leaves roughly 90 running hours under the default budget. A budget alarm emails at 80 percent of `monthly_budget_usd` (default 30).
 
 ## 1. State bucket (once per AWS account)
 
@@ -137,11 +137,12 @@ This deletes the node and its database; tenant files stay in the bucket, and the
 - The k3s channel and the cert-manager chart are not pinned to exact versions yet.
 - No HTTP to HTTPS redirect yet.
 - No database backups yet (M1). The demo holds seed data only.
-- No chat model endpoint and no embeddings endpoint yet: Ollama does not fit on the node (owner decision 2026-12-20), and where the models run is open (`docs/pending.md`). Until then uploads retry and fail, and chat turns end with an `error` event.
-- Memory on the 4 GiB node, as planned. Limits are from the chart; the expected use is an estimate, except the reranker (ADR 0010). Measure with `kubectl top pod -A` on the first apply.
+- Models (ADR 0015): Ollama runs in the cluster and pulls `nomic-embed-text`, `qwen2.5:3b` and `qwen2.5:7b` (about 7 GB) onto its volume on the first install. Helm waits 10 minutes (`--atomic`). If the image and the models take longer, the install rolls back, but the model volume stays: run the deploy again and the pull continues where it stopped. After that, a restart or a stopped node needs no download. Each model loads from disk on its first request after a restart, so the first chat turn is slow and its query rewrite falls back to the raw question.
+- Memory on the 16 GiB node, as planned. Limits are from the chart. Expected use is measured for Ollama and the reranker (ADR 0010) and estimated for the rest. Measure with `kubectl top pod -A` on the first apply.
 
   | Pod | Request | Limit | Expected use |
   | --- | --- | --- | --- |
+  | Ollama, three models loaded | 9Gi | 10Gi | 8.3 GiB, 8.6 GiB during a 3,600-token prompt (measured 2026-12-26) |
   | API, with the reranker | 768Mi | 1280Mi | 0.7 to 1 GiB (reranker 660 MiB resident, 940 MiB peak) |
   | Worker, 2 jobs at once | 256Mi | 1Gi | depends on the document; measure on a 50-page PDF |
   | Keycloak | 768Mi | 1Gi | 0.6 to 0.8 GiB |
@@ -149,4 +150,4 @@ This deletes the node and its database; tenant files stay in the bucket, and the
   | Redis | 32Mi | 128Mi | under 50 MiB |
   | k3s, Traefik, CoreDNS, cert-manager | | | about 0.5 GiB |
 
-  During a rollout a second API pod runs until the first stops, about 0.7 GiB more for a minute. If the node runs short, turn the reranker off (`rerank.enabled: false`, API back to 256Mi / 512Mi) before adding replicas.
+  Requests add up to about 11 GiB, expected use to about 12 GiB. During a rollout a second API pod runs until the first stops, about 0.7 GiB more for a minute.

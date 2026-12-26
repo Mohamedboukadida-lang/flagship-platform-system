@@ -13,11 +13,13 @@ data:
   {{- with .Values.objectStore.endpointUrl }}
   LOTSE_S3_ENDPOINT_URL: {{ . | quote }}
   {{- end }}
-  {{- with .Values.embeddings.baseUrl }}
-  LOTSE_EMBED_BASE_URL: {{ . | quote }}
+  {{- if .Values.embeddings.baseUrl }}
+  LOTSE_EMBED_BASE_URL: {{ .Values.embeddings.baseUrl | quote }}
+  {{- else if .Values.ollama.enabled }}
+  LOTSE_EMBED_BASE_URL: {{ include "lotse.ollamaUrl" . | quote }}
   {{- end }}
   LOTSE_EMBED_MODEL: {{ .Values.embeddings.model | quote }}
-  {{- with .Values.llm.providers }}
+  {{- if include "lotse.providerValues" . }}
   # Endpoints only; keys come from the Secret (lotse.llmKeyEnv).
   LOTSE_LLM_PROVIDERS: {{ include "lotse.llmProviders" $ | quote }}
   {{- end }}

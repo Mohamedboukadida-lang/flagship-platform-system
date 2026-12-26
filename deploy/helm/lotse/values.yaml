@@ -50,8 +50,8 @@ worker:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
 
-# OpenAI-compatible embeddings endpoint for ingestion (ADR 0005), e.g. an Ollama at
-# http://ollama:11434/v1. Empty: the application default (localhost), which has nothing in the
+# OpenAI-compatible embeddings endpoint for ingestion (ADR 0005). Empty: the in-cluster Ollama
+# when ollama.enabled, otherwise the application default (localhost), which has nothing in the
 # cluster, so ingest jobs fail and retry until an endpoint is set.
 embeddings:
   baseUrl: ""
@@ -59,11 +59,11 @@ embeddings:
   # true: the endpoint needs a key, read from the Secret's LOTSE_EMBED_API_KEY.
   apiKey: false
 
-# Chat models (ADR 0009). Where they run for the demo is not decided yet (docs/pending.md).
+# Chat models (ADR 0009); on the demo, the in-cluster Ollama (ADR 0015).
 llm:
-  # OpenAI-compatible endpoints by name: lower-case letters and digits. Empty: the
-  # application default, an Ollama at localhost, which the cluster does not have, so chat
-  # turns end with an error event until an endpoint is set. Example:
+  # OpenAI-compatible endpoints by name: lower-case letters and digits. Empty: the in-cluster
+  # Ollama as provider "ollama" when ollama.enabled, otherwise the application default (an
+  # Ollama at localhost, which the cluster does not have). Example:
   #   ollama:
   #     baseUrl: http://ollama.internal:11434/v1
   #     timeoutSeconds: 120   # optional, per network phase
@@ -76,6 +76,24 @@ llm:
   tiers: {}
   # The day the prices in tiers were checked (YYYY-MM-DD). Empty: the application default.
   pricesAsOf: ""
+
+# Ollama in the cluster, serving embeddings and the chat tiers (ADR 0015). Only the API and the
+# worker may connect to it.
+ollama:
+  enabled: true
+  # The version the slice 9 baseline ran.
+  image: ollama/ollama:0.40.25
+  # Pulled onto the volume by an init container; a model already there is not fetched again.
+  # The application's default tiers use these (settings.DEFAULT_TIERS); the judge tier is for
+  # evaluations and is not pulled.
+  models: [nomic-embed-text, "qwen2.5:3b", "qwen2.5:7b"]
+  storage: 20Gi        # the three models take about 7 GB
+  contextLength: 8192
+  # Measured 2026-12-26 with the three models loaded and kept: 8.3 GiB, 8.6 GiB during a
+  # 3,600-token prompt to the 7B.
+  resources:
+    requests: { cpu: "2", memory: 9Gi }
+    limits: { memory: 10Gi }
 
 # Let only the API and worker pods reach the instance metadata endpoint (ADR 0008). Needs a
 # network policy controller (k3s ships one); harmless where pods get no instance role.

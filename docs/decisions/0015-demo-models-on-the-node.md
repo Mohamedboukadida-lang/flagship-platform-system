@@ -1,6 +1,6 @@
 # 0015: The demo's models run in Ollama on a 16 GiB node
 
-Status: accepted, 2026-12-26 (after M2). Decided by the owner. Not applied yet: the change is the next deploy slice (`docs/pending.md`).
+Status: accepted, 2026-12-26 (after M2). Decided by the owner. Built the same day in the chart (`templates/ollama.yaml`) and the Terraform defaults; not applied to AWS yet.
 
 ## Decision
 
@@ -16,11 +16,11 @@ The `judge` tier (`llama3.1:8b`) is not pulled on the demo: it only runs evaluat
 
 ## Why
 
-- **Privacy holds.** No tenant text leaves the deployment, no model key exists, and no third party is in the data path. That is the promise ADR 0009 was made for.
+- **Privacy holds.** No tenant text leaves the deployment, no model key exists, and no third party is in the data path. That is the promise ADR 0009 was made for. `OLLAMA_NO_CLOUD=1` also stops the server's own calls to ollama.com (cloud models, recommendations).
 - **Embeddings stay as they are.** Chunks are `vector(768)` from `nomic-embed-text`. A hosted embedding model of another size would mean a migration and re-embedding every chunk.
 - **The behaviour is measured.** The slice 9 baseline ran these exact models on 4 CPUs: a turn took 12.8 s at the median and 19.3 s at p95 (`evals/baselines/rag.md`). The demo shows that number, not a guess.
 - **Not burstable.** Inference holds the CPUs for seconds at a time. A `t3` runs out of CPU credits under that and slows to its baseline, or bills extra in unlimited mode.
-- **It fits.** Expected memory: the stack about 3 GiB (runbook budget), Ollama with the three models loaded about 8 to 9 GiB (estimate: 7B in 4-bit about 5 GiB, 3B about 2.5 GiB, embeddings under 0.5 GiB, at an 8k context). About 4 GiB stays free for rollouts and the worker's peaks.
+- **It fits.** Ollama 0.40.25 with the three models loaded at an 8k context took 8.3 GiB, and 8.6 GiB during a 3,600-token prompt (measured on the build machine: 7B 5.2 GiB, 3B 2.5 GiB, embeddings 0.4 GiB). With the stack at about 3 GiB (runbook budget), about 4 GiB stays free for rollouts and the worker's peaks.
 
 ## Costs of this choice
 

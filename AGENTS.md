@@ -85,7 +85,7 @@ In use: Python 3.12 with uv, FastAPI, Pydantic v2, SQLAlchemy 2 async on asyncpg
 
 Object store: S3 in AWS, RustFS locally and in CI (boto3, only in `core/storage.py`).
 
-Ollama serves every model tier (ADR 0009). It is not in `compose.yaml`: it runs by hand for evaluations (`evals/README.md`).
+Ollama serves every model tier (ADR 0009). On the demo it runs in the chart (`templates/ollama.yaml`, ADR 0015). It is not in `compose.yaml`: locally it runs by hand for evaluations (`evals/README.md`).
 
 Planned by the spec, not installed yet: LangGraph, the React console.
 
