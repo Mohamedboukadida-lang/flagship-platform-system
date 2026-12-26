@@ -3,4 +3,7 @@
 export const queryKeys = {
   tenants: ["tenants"] as const,
   me: (tenant: string) => ["tenant", tenant, "me"] as const,
+  collections: (tenant: string) => ["tenant", tenant, "collections"] as const,
+  documents: (tenant: string, collection: string) =>
+    ["tenant", tenant, "collections", collection, "documents"] as const,
 };
