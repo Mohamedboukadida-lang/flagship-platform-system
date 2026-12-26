@@ -25,7 +25,7 @@ Expect step 2 to need fixes. These parts have never run: the node's first-boot s
 | k3s channel and cert-manager chart not pinned to exact versions | Unknown until the first apply | After the first apply |
 | No HTTP to HTTPS redirect; the only network policies keep pods from the instance metadata endpoint | Hardening | M8 |
 | No worker traces | Spans need a tracer provider outside FastAPI | M4 at the latest |
-| No embeddings endpoint on the demo | Ollama does not fit next to everything else on a t3.medium (owner decision 2026-12-20); uploads on the demo retry and then fail | A later slice: Ollama in the chart on a larger instance, or a hosted EU endpoint |
+| No embeddings endpoint on the demo | Ollama does not fit next to everything else on a t3.medium (owner decision 2026-12-20); uploads on the demo retry and then fail | Decided 2026-12-26 (ADR 0015): Ollama in the chart on an `m7i.xlarge`. Applied by the demo models slice below |
 | API and worker pods share the instance role (ECR pull, the application secret) | Simplest way to reach S3 on one node (ADR 0008) | IRSA if more workloads arrive |
 
 ## M1: documents and ingestion (30 Nov to 13 Dec)
@@ -101,6 +101,14 @@ Slice 10 plan (2026-12-26), done the same day:
 - ADRs: 0013 vector and full-text search in Postgres; 0014 validated JSON before display.
 - Acceptance: unit tests for settings (a nested key merges into its provider, a bad provider name is refused, the key never appears in repr); `helm lint` and `helm template` with `ci-values.yaml` and with providers, tiers and keys set, and the ConfigMap shown to hold no key; `make check` and `make test-int`; both ADRs written.
 
+Next slice, demo models (ADR 0015), planned 2026-12-26, not started:
+
+- Terraform: `instance_type` default `m7i.xlarge`, `root_volume_gb` 50, the variable's description and its test in `envs/demo/tests/plan.tftest.hcl`. The runbook's cost section with the new hourly price, and the rule that the node stays stopped outside demo hours (30 USD alarm: about 90 running hours a month).
+- Chart: an `ollama` Deployment and Service (one replica, `Recreate`), a PersistentVolumeClaim for the models on the k3s local-path class, the model list in values, pulled by an init container that is a no-op once the models are on the volume. Pin the image tag. Memory request and limit from the ADR's estimate; `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=3`, `OLLAMA_KEEP_ALIVE` long enough that the first turn after an idle hour does not load a model cold (the rewrite's 3 s budget fails on a cold model, `docs/what-broke.md`).
+- Network policy: only the API and the worker reach Ollama; Ollama reaches the model registry for the pull only. Check that the instance metadata policy (ADR 0008) does not block it.
+- Wiring: with `ollama.enabled`, the chart's defaults point `embeddings.baseUrl` and `llm.providers.ollama` at the in-cluster Service, so the release script needs no new value.
+- Acceptance: `helm lint` and `helm template` with the CI values and with Ollama on, checking the endpoints in the ConfigMap and the network policy; `terraform fmt`, `validate` and `test`; `make check`. Nothing applied: the first apply needs the owner's approval, and then measures memory, the first pull and a turn's latency on the node.
+
 Owner decisions needed before the slice that uses them:
 
 - ~~Slice 9: where the baseline runs.~~ Decided 2026-12-24: in the build session, which now reaches Hugging Face, with Ollama from its Docker image. All four modes get retrieval metrics on every question. Generation and the judge run on every question in hybrid with rerank, and on a fixed 40-question subset in the other three modes; the table marks those rows.
@@ -163,7 +171,7 @@ Notes:
 - Chat, consequences of ADR 0011: an API restart drops running turns, and their readers get `stream_lost`. The console (M3) must then resend with a new `Idempotency-Key`, since the old key replays the dead stream. Losing Redis forgets keys, so a retry makes a second turn.
 - Answer text sits in Redis for 24 hours, in `chat:turn:*` streams. Erasure of a tenant or user (M8, spec section 14) must delete those streams too, or the lifetime must shrink.
 - Check that the stream works through the cluster's ingress (first apply; slice 10 could not, with no cluster): Traefik must not buffer `text/event-stream`, and its idle timeout must exceed `LOTSE_CHAT_KEEP_ALIVE_SECONDS` (15 s). The response sends `X-Accel-Buffering: no` and `Cache-Control: no-store`.
-- Where the demo's models run is open (owner decision). Ollama does not fit on the t3.medium next to the stack. The chart takes any OpenAI-compatible endpoint (`llm.providers`, `embeddings.baseUrl`), with its key from the Secret, but the release script passes none yet. When decided: add the values to `deploy/terraform/modules/node/release.sh.tftpl` (or a values file it reads), and check that the node's security group and the pods' network policy let the API reach the endpoint.
+- Demo models (owner decision 2026-12-26, ADR 0015): Ollama in the chart on an `m7i.xlarge` (16 GiB), serving `nomic-embed-text`, `qwen2.5:3b` and `qwen2.5:7b`. Next deploy slice, plan below.
 - A chat key reaches the API pods only. If a worker job ever calls a chat model (M6 agents), add `lotse.llmKeyEnv` to the worker too.
 - `put-secret-value` replaces the whole secret; the runbook merges a new key into the current value. A key rotated in Secrets Manager reaches the pods on the next deploy and pod restart, not before.
 - The database driver's own error message can still quote a value it could not encode (only a wrong type in our code causes it). If that ever matters, scrub exception text in `core/logging.py`.

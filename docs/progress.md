@@ -20,6 +20,12 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-26 · demo model hosting decided
+
+- Owner decision, ADR 0015: the demo node becomes an `m7i.xlarge` (16 GiB, not burstable) with Ollama in the cluster for embeddings and the `cheap` and `strong` tiers. No hosted model, no key. Alternatives weighed: hosted EU chat with Ollama for embeddings, a GPU node on demand, Graviton, no models.
+- Cost: about 0.24 USD an hour on demand in `eu-central-1` (third-party price trackers, to be checked against AWS before applying), so the node stays stopped outside demo hours under the 30 USD alarm.
+- Nothing changed in code or infrastructure. The slice that applies it is planned in `docs/pending.md`.
+
 ### 2026-12-26 · M2 slice 10 (deploy pieces)
 
 - Settings (`settings.py`):
