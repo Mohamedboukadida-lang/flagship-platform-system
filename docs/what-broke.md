@@ -2,6 +2,14 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-26 · M3 slice 3
+
+**oidc-client-ts keeps tokens in web storage by default.** Its user store defaults to `sessionStorage` and its state store to `localStorage`; the spec wants tokens in memory only. Fix: an in-memory user store and a `sessionStorage` state store (the PKCE verifier has to survive the redirect and is deleted on return), set in `oidcSettings`. A test runs the real library against a mocked Keycloak and fails on either default (both checked by putting the default back).
+
+**The generated types made defaulted request fields required.** openapi-typescript 7 treats any property with a `default` as required (`--default-non-nullable`, on by default), so creating a collection demanded `visibility`. Fix: `--default-non-nullable false`. Response fields with a default (`failure_reason`) are now optional in the types, so code that reads them must allow for a missing value.
+
+**A login return path could point off the site.** The first version accepted any saved path starting with `/`, so `//elsewhere.test` passed; `history.replaceState` throws for another origin, which would have left the login hanging. Fix: resolve the path against the console's origin and keep it only if the origin matches. Found in review; tested with three forms.
+
 ## 2026-12-26 · M3 slice 2
 
 **The newest TypeScript could not be used.** npm's latest is 7.1, but typescript-eslint accepts only `<6.1` and openapi-typescript only `^5`. Fix: TypeScript 5.9.3, the newest release both accept.

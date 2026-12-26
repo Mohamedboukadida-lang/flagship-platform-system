@@ -20,6 +20,19 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-26 · M3 slice 3 (auth, tenant picker, API client)
+
+- `src/api/client.ts`: openapi-fetch over the generated types. Its fetch sends the bearer token and `X-Tenant`, refreshes once on a `401` (requests that fail together share one refresh, since Keycloak rotates refresh tokens), retries, and sends the user to login when the API still refuses. Errors are `ApiError` with the problem details.
+- `src/auth/`: oidc-client-ts, code flow with PKCE (S256). The user and its tokens are in memory; only the login request's state is in `sessionStorage`. `AuthProvider` redeems the callback once (StrictMode-safe), returns to the page the user started on (same origin only), renews in the background and on demand, and signs out through Keycloak. `AuthGate` shows the sign-in page. `RequirePermission` hides links and pages.
+- `src/tenancy/`: `GET /v1/tenants`, then a picker when there is more than one tenant, the choice remembered by slug, `GET /v1/me` for the permissions. A new API client per tenant, so `X-Tenant` always names the open tenant. TanStack Query holds server state; 4xx answers are not retried.
+- Shell with navigation, a tenant switcher and sign out; routes `/chat/:threadId?` and `/documents` (placeholders), `/` to `/chat`, a not-found page. The Vite dev server proxies `/api` to the local API.
+- Verified:
+  - `make console-check`: 34 tests, type check, lint, build. `make check`: 426 unit tests. `npm audit --omit=dev`: 0. gitleaks: no leaks.
+  - The acceptance checks: the storage test runs the real oidc-client-ts against a mocked Keycloak through login and a refresh-token renewal, and finds no token in `localStorage` or `sessionStorage` (it fails with either library default put back). A `401` refreshes once and retries with the new token; a second `401` sends the user to Keycloak (client tests, and once more through the whole app with the real providers). `X-Tenant` carries the tenant picked, and the one switched to.
+  - Seventeen mutants of the client, the tenant provider, the auth provider, the permission gate and the retry rule: all killed.
+  - By hand, in headless Chromium against the local stack (Keycloak 26, API, Vite): `alice` signs in through the Keycloak form and lands on `/documents`; `/v1/tenants` and `/v1/me` answer 200, the second with `X-Tenant: acme`; both web storages are empty and do not hold the token; a reload shows the sign-in page, and signing in again skips the form. Left open for 290 s, the console renewed at 240 s with the refresh token (200) and stayed signed in. Not shown by hand: the API accepting the renewed token (the call after renewal was the unauthenticated health check).
+- Next: slice 4 (documents page and bucket CORS).
+
 ### 2026-12-26 · M3 slice 2 (console scaffold and generated types)
 
 - `console/`: Vite 8, React 19, TypeScript 5.9 (strict, `noUncheckedIndexedAccess`), ESLint (typescript-eslint strict and stylistic with type information, React hooks, React refresh), Vitest 5 with jsdom, Testing Library and MSW 3. Exact versions; `package-lock.json` committed. The app is a heading only; login and pages come in slices 3 to 5.

@@ -34,6 +34,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Smoke test, local | `API_URL=http://localhost:8000 AUTH_URL=http://localhost:8080/auth SMOKE_PASSWORD=demo_dev deploy/smoke.sh` |
 | Chart | `helm lint deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml` |
 | Console: install (Node 22) | `make console-setup` |
+| Run the console (needs `make up` and `make run`) | `cd console && npm run dev`, then `http://localhost:5173` |
 | Console: OpenAPI document and types match the API, then type check, lint, tests, build | `make console-check` |
 | Console: after changing a route or schema, regenerate and commit both files | `make console-types` |
 | Terraform | `terraform fmt -check -recursive deploy/terraform`, then `validate` and `test` in `envs/demo` |
@@ -58,6 +59,8 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - `make setup` copies `.env.example` only when `.env` is missing. After pulling a change that adds variables (the `LOTSE_S3_*` ones, for example), copy the new lines yourself or `make up` fails.
 - Routers declare the tenant session as `db.TenantSession`, never `Depends(tenant_session)`: the default scope of a dependency with `yield` commits after the response is sent.
 - Object keys go through `storage.object_key(tenant_id, ...)`. Never build a key by hand: every storage call checks the tenant prefix.
+- The console keeps tokens in memory only: `oidcSettings` sets an in-memory user store, because oidc-client-ts defaults to `sessionStorage`. `src/auth/storage.test.tsx` fails if a token reaches web storage.
+- The console calls the API only through `src/api/client.ts` (bearer, `X-Tenant`, one refresh on `401`). The client is rebuilt per tenant; get it with `useApi()`.
 - `console/openapi.json` and `console/src/api/schema.d.ts` are generated (`make console-types`). Never edit them by hand; CI fails when either differs from the API.
 - Never edit a prompt file in `prompts/` once it is on `main`: add `vN+1.md`. The highest version is live, and the hash in old ledger rows and baselines must keep meaning the text it was made from. A module that starts using a prompt adds its name to `REQUIRED` in `llm/prompts.py`.
 - `ruff format` reformats Python blocks in Markdown; `docs/` is excluded for that reason.
@@ -93,9 +96,9 @@ Object store: S3 in AWS, RustFS locally and in CI (boto3, only in `core/storage.
 
 Ollama serves every model tier (ADR 0009). On the demo it runs in the chart (`templates/ollama.yaml`, ADR 0015). It is not in `compose.yaml`: locally it runs by hand for evaluations (`evals/README.md`).
 
-Console (`console/`): React 19, Vite 8, TypeScript 5.9 (strict), ESLint with typescript-eslint, Vitest with Testing Library and MSW, types from openapi-typescript.
+Console (`console/`): React 19, Vite 8, TypeScript 5.9 (strict), React Router 8, TanStack Query, oidc-client-ts, openapi-fetch over types from openapi-typescript; ESLint with typescript-eslint, Vitest with Testing Library and MSW.
 
-Planned by the spec, not installed yet: LangGraph, TanStack Query and oidc-client-ts in the console.
+Planned by the spec, not installed yet: LangGraph.
 
 ## Layout (directories without files yet are created when their first real file lands)
 
