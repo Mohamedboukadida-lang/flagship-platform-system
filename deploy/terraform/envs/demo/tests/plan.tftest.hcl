@@ -49,6 +49,10 @@ run "defaults" {
     error_message = "Inference holds the CPUs for seconds; a burstable instance runs out of credits (ADR 0015)."
   }
   assert {
+    condition     = module.storage.upload_origin == "https://203-0-113-10.sslip.io"
+    error_message = "Browsers upload from the demo's own https origin."
+  }
+  assert {
     condition     = var.root_volume_gb >= 50
     error_message = "The node needs room for the images and about 7 GB of models (ADR 0015)."
   }
@@ -69,6 +73,10 @@ run "own_domain" {
   assert {
     condition     = length(aws_route53_record.demo) == 1
     error_message = "A zone and a domain must produce one A record."
+  }
+  assert {
+    condition     = module.storage.upload_origin == "https://demo.example.org"
+    error_message = "With its own domain, uploads are allowed from that domain."
   }
 }
 
@@ -93,8 +101,19 @@ run "files_bucket_is_private_versioned_and_encrypted" {
   }
 
   variables {
-    name       = "lotse-demo"
-    account_id = "000000000000"
+    name          = "lotse-demo"
+    account_id    = "000000000000"
+    upload_origin = "https://demo.example.org"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_cors_configuration.files.cors_rule) == 1 &&
+      one(aws_s3_bucket_cors_configuration.files.cors_rule).allowed_origins == toset(["https://demo.example.org"]) &&
+      one(aws_s3_bucket_cors_configuration.files.cors_rule).allowed_methods == toset(["PUT"]) &&
+      one(aws_s3_bucket_cors_configuration.files.cors_rule).allowed_headers == toset(["content-type", "x-amz-checksum-sha256"])
+    )
+    error_message = "Browsers may only PUT, from the console's origin, with the two signed headers."
   }
 
   assert {
@@ -177,4 +196,20 @@ run "node_gives_pods_the_files_bucket_and_nothing_wider" {
     ]) == 0
     error_message = "No other statement may grant S3 actions."
   }
+}
+
+run "upload_origin_must_be_one_https_origin" {
+  command = plan
+
+  module {
+    source = "../../modules/storage"
+  }
+
+  variables {
+    name          = "lotse-demo"
+    account_id    = "000000000000"
+    upload_origin = "https://*"
+  }
+
+  expect_failures = [var.upload_origin]
 }

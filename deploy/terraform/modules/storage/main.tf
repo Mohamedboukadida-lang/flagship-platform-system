@@ -11,6 +11,16 @@ variable "account_id" {
   type        = string
 }
 
+variable "upload_origin" {
+  description = "The console's public origin (https://host). Browsers upload to the bucket with presigned PUTs from there"
+  type        = string
+
+  validation {
+    condition     = can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.upload_origin))
+    error_message = "upload_origin must be https://host[:port], with no path and no trailing slash."
+  }
+}
+
 variable "noncurrent_days" {
   description = "How long a deleted or replaced file can still be restored"
   type        = number
@@ -86,6 +96,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "files" {
   }
 }
 
+# The browser's presigned PUT from the console, and nothing else: one origin, one method, the
+# two headers the signature fixes. The same rule is set locally by `ensure-bucket`
+# (core/storage.py, upload_cors_rule).
+resource "aws_s3_bucket_cors_configuration" "files" {
+  bucket = aws_s3_bucket.files.id
+  cors_rule {
+    allowed_origins = [var.upload_origin]
+    allowed_methods = ["PUT"]
+    allowed_headers = ["content-type", "x-amz-checksum-sha256"]
+    max_age_seconds = 3000
+  }
+}
+
 data "aws_iam_policy_document" "tls_only" {
   statement {
     sid       = "DenyInsecureTransport"
@@ -118,4 +141,9 @@ output "files_bucket" {
 
 output "files_bucket_arn" {
   value = aws_s3_bucket.files.arn
+}
+
+output "upload_origin" {
+  description = "The one origin browsers may upload from"
+  value       = var.upload_origin
 }

@@ -4,9 +4,10 @@
 data "aws_caller_identity" "current" {}
 
 module "storage" {
-  source     = "../../modules/storage"
-  name       = var.name
-  account_id = data.aws_caller_identity.current.account_id
+  source        = "../../modules/storage"
+  name          = var.name
+  account_id    = data.aws_caller_identity.current.account_id
+  upload_origin = "https://${module.node.host}"
 }
 
 module "network" {
