@@ -184,6 +184,13 @@ run "node_gives_pods_the_files_bucket_and_nothing_wider" {
     error_message = "IMDSv2 only."
   }
   assert {
+    condition = alltrue([
+      for repo in ["lotse-api", "lotse-console"] :
+      strcontains(aws_ssm_document.release.content, "${var.registry}/${repo}")
+    ])
+    error_message = "The release sets the API and console images from the registry the deploy workflow pushes to."
+  }
+  assert {
     condition = toset(flatten([
       for s in data.aws_iam_policy_document.node.statement : s.resources if s.sid == "TenantFiles"
     ])) == toset(["arn:aws:s3:::lotse-demo-files-000000000000/tenants/*"])

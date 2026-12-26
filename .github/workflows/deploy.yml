@@ -45,17 +45,19 @@ jobs:
         id: ecr
 
       # Tags are immutable, so a re-run for the same commit must not push again.
-      - name: Build and push the image
+      - name: Build and push the images
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
-          IMAGE="$REGISTRY/lotse-api:$SHA"
-          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
-            echo "image for $SHA is already in the registry"
-          else
-            docker build -f deploy/docker/api.Dockerfile -t "$IMAGE" .
-            docker push "$IMAGE"
-          fi
+          for name in api console; do
+            IMAGE="$REGISTRY/lotse-$name:$SHA"
+            if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+              echo "lotse-$name for $SHA is already in the registry"
+            else
+              docker build -f "deploy/docker/$name.Dockerfile" -t "$IMAGE" .
+              docker push "$IMAGE"
+            fi
+          done
 
       - name: Package and push the chart
         env:

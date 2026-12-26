@@ -18,7 +18,7 @@ module "network" {
 
 module "registry" {
   source       = "../../modules/registry"
-  repositories = ["lotse-api", "charts/lotse"]
+  repositories = ["lotse-api", "lotse-console", "charts/lotse"]
 }
 
 module "secrets" {
