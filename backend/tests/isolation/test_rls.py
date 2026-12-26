@@ -125,6 +125,7 @@ async def test_commit_inside_a_tenant_session_ends_the_context(
         "SELECT * FROM users",
         "SELECT * FROM get_user('00000000-0000-0000-0000-000000000000')",
         "SELECT * FROM list_user_tenants('00000000-0000-0000-0000-000000000000')",
+        "SELECT * FROM list_subject_tenants('sub-bob')",
         "SELECT * FROM resolve_membership(gen_random_uuid(), 'sub-bob', '', '', 'tenant-b')",
         "CREATE TABLE loot (id int)",
     ],
@@ -143,6 +144,8 @@ async def test_platform_role_reaches_only_its_functions(database: str, world: Wo
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 await conn.execute(f"SELECT * FROM {table}")
         rows = await conn.fetch("SELECT * FROM list_user_tenants($1)", world.bob)
+        assert [r["slug"] for r in rows] == ["tenant-b"]
+        rows = await conn.fetch("SELECT * FROM list_subject_tenants($1)", "sub-bob")
         assert [r["slug"] for r in rows] == ["tenant-b"]
     finally:
         await conn.close()

@@ -154,3 +154,62 @@ async def test_secrets_and_content_never_reach_the_log(
     formatter = JsonFormatter()
     for rec in app_records:
         assert seeded not in formatter.format(rec), rec.name
+
+
+# GET /v1/tenants: what the console calls right after login, before it knows a tenant.
+
+
+async def test_tenants_lists_the_callers_memberships_without_a_tenant_header(
+    client: httpx.AsyncClient, jwks: Jwks, world: World, admin: asyncpg.Connection
+) -> None:
+    await admin.execute(
+        "INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'approver')",
+        world.tenant_b,
+        world.alice,
+    )
+    response = await client.get("/v1/tenants", headers=auth(jwks.token("sub-alice"), None))
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {"id": str(world.tenant_a), "slug": "tenant-a", "name": "Tenant", "role": "admin"},
+            {"id": str(world.tenant_b), "slug": "tenant-b", "name": "Tenant", "role": "approver"},
+        ]
+    }
+
+
+async def test_tenants_ignores_a_tenant_header(
+    client: httpx.AsyncClient, jwks: Jwks, world: World
+) -> None:
+    token = jwks.token("sub-adam")
+    plain = await client.get("/v1/tenants", headers=auth(token, None))
+    other = await client.get("/v1/tenants", headers=auth(token, "tenant-b"))
+    assert plain.status_code == other.status_code == 200
+    assert plain.json() == other.json()
+    assert [t["slug"] for t in plain.json()["items"]] == ["tenant-a"]
+
+
+async def test_tenants_leaves_out_a_suspended_tenant(
+    client: httpx.AsyncClient, jwks: Jwks, world: World, admin: asyncpg.Connection
+) -> None:
+    await admin.execute("UPDATE tenants SET status = 'suspended' WHERE slug = 'tenant-a'")
+    response = await client.get("/v1/tenants", headers=auth(jwks.token("sub-adam"), None))
+    assert response.status_code == 200
+    assert response.json() == {"items": []}
+
+
+async def test_tenants_for_an_unknown_user_is_empty_and_writes_nothing(
+    client: httpx.AsyncClient, jwks: Jwks, world: World, admin: asyncpg.Connection
+) -> None:
+    response = await client.get("/v1/tenants", headers=auth(jwks.token("sub-newcomer"), None))
+    assert response.status_code == 200
+    assert response.json() == {"items": []}
+    assert await admin.fetchval("SELECT count(*) FROM users WHERE oidc_sub = 'sub-newcomer'") == 0
+
+
+async def test_tenants_needs_a_valid_token(
+    client: httpx.AsyncClient, jwks: Jwks, world: World
+) -> None:
+    assert (await client.get("/v1/tenants")).status_code == 401
+    expired = jwks.token("sub-adam", exp=1)
+    assert (await client.get("/v1/tenants", headers=auth(expired, None))).status_code == 401
+    assert (await client.get("/v1/tenants", headers=auth("garbage", None))).status_code == 401

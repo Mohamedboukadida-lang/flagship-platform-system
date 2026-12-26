@@ -19,6 +19,12 @@ class TenantMembershipOut(TenantOut):
     role: str
 
 
+class TenantList(BaseModel):
+    """Not paged: a user belongs to a handful of tenants."""
+
+    items: list[TenantMembershipOut]
+
+
 class MeOut(BaseModel):
     user: UserOut
     tenant: TenantOut

@@ -1,9 +1,15 @@
 """Tenancy logic. Takes a database handle and a Principal; imports no web framework."""
 
-from lotse.core.auth import Principal
+from lotse.core.auth import Identity, Principal
 from lotse.core.db import PlatformDB
 from lotse.core.errors import NotFound
-from lotse.modules.tenancy.schemas import MeOut, TenantMembershipOut, TenantOut, UserOut
+from lotse.modules.tenancy.schemas import (
+    MeOut,
+    TenantList,
+    TenantMembershipOut,
+    TenantOut,
+    UserOut,
+)
 
 
 async def get_me(platform: PlatformDB, principal: Principal) -> MeOut:
@@ -27,4 +33,17 @@ async def get_me(platform: PlatformDB, principal: Principal) -> MeOut:
         role=principal.role,
         permissions=sorted(principal.permissions),
         tenants=tenants,
+    )
+
+
+async def list_tenants(platform: PlatformDB, identity: Identity) -> TenantList:
+    """The caller's active memberships, by slug. Needs no tenant, so it reads by subject."""
+    rows = await platform.fetch(
+        "SELECT tenant_id, slug, name, role FROM list_subject_tenants($1)", identity.subject
+    )
+    return TenantList(
+        items=[
+            TenantMembershipOut(id=r["tenant_id"], slug=r["slug"], name=r["name"], role=r["role"])
+            for r in rows
+        ]
     )

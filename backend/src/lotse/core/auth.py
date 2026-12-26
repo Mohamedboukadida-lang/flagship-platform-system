@@ -79,16 +79,38 @@ class TokenVerifier:
         return claims
 
 
+@dataclass(frozen=True, slots=True)
+class Identity:
+    """A verified caller before any tenant is chosen: only the identity provider's subject."""
+
+    subject: str
+
+
+async def _claims(request: Request, creds: HTTPAuthorizationCredentials | None) -> dict[str, Any]:
+    if creds is None:
+        raise Unauthorized("missing bearer token")
+    resources = request.app.state.resources
+    claims: dict[str, Any] = await run_in_threadpool(resources.verifier.decode, creds.credentials)
+    return claims
+
+
+async def get_identity(
+    request: Request,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> Identity:
+    """For the few routes that come before a tenant (`GET /v1/tenants`). Ignores X-Tenant."""
+    claims = await _claims(request, creds)
+    return Identity(subject=claims["sub"])
+
+
 async def get_principal(
     request: Request,
     creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     x_tenant: Annotated[str | None, Header(alias="X-Tenant")] = None,
 ) -> Principal:
     # Order matters: identity first, so an anonymous caller learns nothing but 401.
-    if creds is None:
-        raise Unauthorized("missing bearer token")
+    claims = await _claims(request, creds)
     resources = request.app.state.resources
-    claims = await run_in_threadpool(resources.verifier.decode, creds.credentials)
 
     if x_tenant is None:
         raise BadRequest("missing X-Tenant", public_detail="X-Tenant header is required")
