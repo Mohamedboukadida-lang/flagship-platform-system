@@ -98,6 +98,11 @@ td {
   padding: 1rem;
 }
 
+.dropzone .hint {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+}
+
 .dropzone.dragging {
   border-color: var(--accent);
 }

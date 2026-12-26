@@ -82,7 +82,7 @@ export function UploadDropzone({ collectionId }: { collectionId: string }) {
             }}
           />
         </label>
-        <span> or drop them here. PDF, Markdown or text, up to 25 MB.</span>
+        <p className="hint">Or drop them here. PDF, Markdown or text, up to 25 MB.</p>
       </div>
       {rows.length > 0 ? (
         <ul aria-label="Uploads" aria-live="polite" className="uploads">

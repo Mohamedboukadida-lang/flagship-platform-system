@@ -1,3 +1,5 @@
+import { sentence } from "../../../lib/format";
+
 const LABELS: Record<string, string> = {
   pending: "Waiting for upload",
   processing: "Processing",
@@ -9,7 +11,7 @@ export function IngestStatusBadge({ status, reason }: { status: string; reason?:
   return (
     <>
       <span className={`badge badge-${status}`}>{LABELS[status] ?? status}</span>
-      {status === "failed" && reason ? <span className="reason">{reason}</span> : null}
+      {status === "failed" && reason ? <span className="reason">{sentence(reason)}</span> : null}
     </>
   );
 }

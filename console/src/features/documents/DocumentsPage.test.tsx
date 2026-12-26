@@ -115,7 +115,7 @@ describe("the documents table", () => {
     server.use(http.get(`${BASE}/v1/collections/:id/documents`, async () => {
       await delay(50);
       return HttpResponse.json({
-        items: [doc("d-1", "ready"), doc("d-2", "failed", { failure_reason: "The PDF is encrypted." }), doc("d-3", "pending")],
+        items: [doc("d-1", "ready"), doc("d-2", "failed", { failure_reason: "the PDF is encrypted" }), doc("d-3", "pending")],
         next_cursor: null,
       });
     }));
