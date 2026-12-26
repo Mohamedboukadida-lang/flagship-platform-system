@@ -9,7 +9,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
-| M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
+| M3 Console v1 | 18 Jan to 31 Jan | Planned (slice list in `docs/pending.md`); starting early | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
@@ -19,6 +19,12 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-26 · M3 plan
+
+- Slice list and acceptance checks for M3 in `docs/pending.md`, from spec section 15 and the current API. Seven slices: API gaps, scaffold and generated types, auth, documents page, chat page, serving, end to end.
+- Found while planning (all planned in slice 1 or 4): every route needs `X-Tenant`, so after login the console cannot learn the user's tenants; no route lists a collection's documents; a citation carries only ids and a title, so a popover has nothing to show; the buckets have no CORS rule for a browser upload.
+- No code changed. Next: slice 1 once the owner confirms the list.
 
 ### 2026-12-26 · demo models in the cluster (ADR 0015)
 
