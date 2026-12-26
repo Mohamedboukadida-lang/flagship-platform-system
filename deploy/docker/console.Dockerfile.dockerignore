@@ -1,0 +1,13 @@
+# Allowlist: the build context holds only what the console image needs.
+*
+!console/package.json
+!console/package-lock.json
+!console/.npmrc
+!console/index.html
+!console/vite.config.ts
+!console/tsconfig*.json
+!console/src
+console/src/**/*.test.ts
+console/src/**/*.test.tsx
+console/src/test
+!deploy/docker/console
