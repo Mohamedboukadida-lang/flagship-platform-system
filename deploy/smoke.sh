@@ -34,8 +34,15 @@ ISSUER=$(curl -sS --max-time 15 "$AUTH_URL/realms/lotse/.well-known/openid-confi
   || fail "identity provider is not answering"
 [ "$ISSUER" = "$AUTH_URL/realms/lotse" ] || fail "issuer is $ISSUER, expected $AUTH_URL/realms/lotse"
 
+# The console, where the base address serves it (the cluster; locally Vite serves it).
+if [ -n "$BASE" ]; then
+  CONSOLE=$(curl -sS --max-time 15 -D - "$BASE/chat" 2> /dev/null) || fail "the console is not answering"
+  grep -q '<div id="root">' <<< "$CONSOLE" || fail "$BASE/chat did not return the console"
+  grep -qi "^content-security-policy: default-src 'none'" <<< "$CONSOLE" || fail "the console has no CSP"
+fi
+
 if [ -z "${SMOKE_PASSWORD:-}" ]; then
-  echo "ok: health, readiness, 401 for anonymous, issuer (set SMOKE_PASSWORD to test a login)"
+  echo "ok: health, readiness, 401 for anonymous, issuer${BASE:+, console} (set SMOKE_PASSWORD to test a login)"
   exit 0
 fi
 
