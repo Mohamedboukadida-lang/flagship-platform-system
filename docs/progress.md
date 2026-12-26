@@ -8,7 +8,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | --- | --- | --- | --- |
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
-| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Slices 1 to 9 of 10 done, exit gate met in the build session; started late, in the buffer | Golden set baseline and ablation table for four retrieval modes |
+| M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Not started | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
@@ -19,6 +19,27 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-26 · M2 slice 10 (deploy pieces)
+
+- Settings (`settings.py`):
+  - A provider's key comes from its own variable, `LOTSE_LLM_PROVIDERS__<name>__API_KEY`, merged into the provider from the `LOTSE_LLM_PROVIDERS` JSON (`env_nested_delimiter="__"`). A key for a provider the JSON does not name fails at startup.
+  - Provider names must be lower-case letters and digits, since variable names are case-folded.
+  - Settings errors no longer print the rejected values (`hide_input_in_errors`; `docs/what-broke.md`).
+- Chart (`deploy/helm/lotse`):
+  - `llm.providers`, `llm.tiers` and `llm.pricesAsOf` render into the ConfigMap as `LOTSE_LLM_PROVIDERS` (endpoints and timeouts, no keys), `LOTSE_LLM_TIERS` and `LOTSE_LLM_PRICES_AS_OF`. Empty values keep the application defaults. The chart refuses a provider without `baseUrl` or with a name settings would refuse.
+  - `apiKey: true` on a provider reads Secret key `LOTSE_LLM_<NAME>_API_KEY` into the API pods only; `embeddings.apiKey: true` reads `LOTSE_EMBED_API_KEY` into the API and the worker.
+  - `rerank.enabled` (default true) sets `LOTSE_RERANK_MODEL_DIR` on the API. The API runs 1 replica, 768Mi request and 1280Mi limit (owner decision 2026-12-26).
+- Runbook: how to add a model key to the secret without it reaching the shell history, and the node's memory budget (estimates, to be measured on the first apply).
+- ADRs: 0013 (vector and full-text search in Postgres, fused by reciprocal rank), 0014 (validated JSON before display).
+- Verified:
+  - `make check`: 423 unit tests (9 new for settings), 7 contracts kept. `make test-int`: 263 pass, 7 skipped. gitleaks: no leaks.
+  - Mutants of the settings change: the nested delimiter, the name check, a looser name pattern and `hide_input_in_errors=False` were killed. Dropping the option from `Settings` alone survived, as it should: `Settings` inherits it from `StorageSettings`.
+  - `helm lint` and `helm template` (Helm 3.22, built from source here) with `ci-values.yaml`, and again with two providers, one with a key, tiers, a price date and an embeddings key. The ConfigMap holds no key. The worker gets the embeddings key only. Settings loaded from the rendered ConfigMap and API env produce the providers, tiers and keys asked for.
+  - The chart's errors: an upper-case provider name and a provider without `baseUrl` both stop the render with a message naming the value.
+  - The runbook's merge command, run against a stand-in for the secret with the key typed at a terminal prompt.
+- Not verified: no cluster here, so nothing ran in Kubernetes: memory use, the secretKeyRefs at runtime, SSE through Traefik. The demo still has no model endpoint (owner decision, `docs/pending.md`).
+- Next: M3 (console v1). Before the first apply: decide where the demo's models run.
 
 ### 2026-12-25 · raw question in the answer step: tried, not adopted; harness cache keys fixed
 

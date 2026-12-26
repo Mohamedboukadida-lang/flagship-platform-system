@@ -2,6 +2,12 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-26 · M2 slice 10
+
+**A settings error printed the values it rejected.** While checking how a provider key reaches settings, a key for a provider missing from `LOTSE_LLM_PROVIDERS` failed validation with `input_value={'api_key': '<the key>'}` in the message. Any invalid setting did the same: a malformed database URL would print its password. The API and worker log that error at startup, so it would have reached the cluster's logs. Fixed with `hide_input_in_errors=True` on `Settings`, `StorageSettings` and `MigrationSettings`. It has to be on the settings class itself: set on the nested `LLMProvider` model alone, the key still showed. A unit test checks that a rejected value is absent from the message.
+
+**Empty `env:` entries in the render.** The first chart change put a blank line in the API's `env` list whenever no key was asked for, because `include ... | nindent` of an empty template still writes its newline. Each optional block is now rendered only when it has content (`with (include ... | trim)`).
+
 ## 2026-12-25 · M2, trying the raw question in the answer step
 
 **A cold model timed out the first rewrites of a run.** The first baseline run for `rag/answer/v2` began with the 7B model loaded. Loading the 3B rewrite model took longer than the 3 s budget, so the first nine follow-ups fell back to the raw question, every later rewrite succeeded, and the run compared v2 on other inputs than v1 had. Fix: the harness makes one untimed rewrite before the timed ones (`runner.warm_up`). A cold model is real on the demo node too; it belongs in a latency measurement there, not in a comparison of prompts.
