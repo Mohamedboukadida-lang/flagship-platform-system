@@ -2,6 +2,20 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-26 · M3 slice 5
+
+**History could not place citations per sentence.** Citations index sentences, but a stored answer keeps only the joined text, and sentences contain spaces, so the console cannot split it back. Found while planning the page, not by a test. Fix: the turn records where each sentence ends (`meta.sentence_ends`) and `MessageOut.sentences` returns them; older answers fall back to one block.
+
+**A new chat lost its answer.** The page cancelled a running turn whenever its thread differed from the route's. React Router applies `navigate` as a transition, so for one render the new chat's turn was already running while the route still said `/chat`, and the turn was cancelled at once. Found by a component test. Fix: the page stops following a turn only when the route's thread changes (`keepOnly` in `useTurn`), not on every render where the two differ.
+
+**`controller.error()` drops what was not read yet.** Two test streams that failed after some frames lost those frames, so the resume asked for an earlier event than the test expected: a stream fills its queue ahead of the reader, and an error discards the queue (Streams spec). The runner was right; the test streams now produce only when read (`highWaterMark: 0`).
+
+**A fake that stored the answer by hand raced the stream.** Tests called `finish()` to put the answer in history, but streams without a gate had already sent `done` and refreshed history by then. Fix: the fake stores the answer when its stream is about to send `done`, as the API does.
+
+**Matchers that collapse whitespace hid a bug.** `toHaveTextContent` normalises spaces, so a mutant that kept each sentence's leading space (two spaces between sentences) survived. The live-region test now compares the exact text. A second survivor: no Markdown case needed the lookbehind for `_` inside a word (`x_y_`); one does now.
+
+**Substring matches in Playwright.** `getByLabel("Message")` also matched the "Messages" section and `{ name: "Helpful" }` matched "Not helpful"; Testing Library matches whole names by default, Playwright does not. Fix in the by-hand script: `exact: true`.
+
 ## 2026-12-26 · M3 slice 4
 
 **A `terraform test` run sees only a module's outputs.** The first CORS assertions in the demo run read `module.storage.aws_s3_bucket_cors_configuration.files` and failed with "Unsupported attribute": from the root, a module is its outputs. Fix: the rule itself is asserted in the storage module's own run (as the bucket's other settings already were), the module outputs `upload_origin`, and the demo runs check that output for both host forms.

@@ -9,7 +9,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
-| M3 Console v1 | 18 Jan to 31 Jan | In progress, started early: slices 1 to 4 of 7 done (list in `docs/pending.md`) | End-to-end test: log in, upload, ask, click a citation |
+| M3 Console v1 | 18 Jan to 31 Jan | In progress, started early: slices 1 to 5 of 7 done (list in `docs/pending.md`) | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
@@ -19,6 +19,21 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-26 · M3 slice 5 (chat page)
+
+- API: a stored answer records where its sentences end (`meta.sentence_ends`), and `MessageOut.sentences` returns them, so history places citations per sentence. Empty for user messages, abstentions and older answers. Console types regenerated.
+- `src/api/sse.ts` reads `text/event-stream` from a POST body. `features/chat/turn.ts` sends one message through the API client (bearer, `X-Tenant`, refresh on `401`) with its `Idempotency-Key`, resumes a dropped connection with the same key and `Last-Event-ID` (three tries), and returns `done` or `error` without retrying it.
+- Chat page (`features/chat/`): the chat list, history, and the answer being made. Each sentence of an answer ends with its source markers, numbered per passage; a marker opens the cited passage in a panel that takes focus and closes with Escape, and says when the source is gone or from an older version. A stage label (in a status region) shows until the checked answer arrives in a live region (ADR 0014). The composer sends with Enter, and from `/chat` it creates a chat titled with the question. A failure shows the API's reason and "Send again", with a new key. "Helpful" and "Not helpful" on stored answers.
+- `components/Markdown.tsx` renders model text as React elements (inline code, bold, italic), with a lint rule against inserting HTML (ADR 0016).
+- Verified:
+  - `make check`: 436 unit tests (4 new). `make test-int`: 281 passed, 7 skipped (three chat tests extended). `make console-check`: 107 tests (43 new), type check, lint, build. `make audit`: no known vulnerabilities in either. gitleaks: no leaks.
+  - Component tests: the four view states of the chat list and of a chat, a chat that is not found, paged history; the passage (loading, content, older version, gone, Escape and focus); the composer (Enter, Shift+Enter, blank, kept text when the chat cannot be created); the whole turn, with the question shown once and the stage label until the answer; a new chat; `stream_lost` and Send again with a new key; a dropped connection resumed with the same key and `Last-Event-ID`; a refusal; leaving a chat mid-answer aborts the request; feedback. Stream reader: frames split at every position, a character split across reads, comments, CRLF, a cut-off frame, a connection error.
+  - The lint rule fails a probe file with `dangerouslySetInnerHTML` and with an `innerHTML` assignment.
+  - 30 mutants of the reader, the turn runner, the hook, the page's components and the Markdown component: all killed, two of them only after the tests were tightened (see `docs/what-broke.md`).
+  - By hand, in headless Chromium against the local stack, with a throwaway OpenAI-compatible stub in place of Ollama (the repository's fake embedder, a fixed answer citing `S1`; not committed): a Markdown file uploaded through the documents page reached "Ready" in 2 s, which slice 4 could not show. In a new chat, `alice` asked a question: the chat was created (201) and the message posted, both with a UUID `Idempotency-Key`; the stage labels "Searching your documents…" and "Writing and checking the answer…" appeared in turn; the answer showed once, with a marker after each sentence and bold text rendered; the source panel showed the passage and its heading, held focus, and Escape returned focus to the marker; "Helpful" was saved (204). After a reload the answer came back from history with its sentences and markers. No console errors.
+  - Not shown by hand: a resume after a real dropped connection, and `stream_lost` (component tests only); real models (slice 7 and the exit gate).
+- Next: slice 6 (serving the console from the cluster).
 
 ### 2026-12-26 · M3 slice 4 (documents page and bucket CORS)
 

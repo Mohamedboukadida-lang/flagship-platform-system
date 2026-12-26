@@ -61,6 +61,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - Object keys go through `storage.object_key(tenant_id, ...)`. Never build a key by hand: every storage call checks the tenant prefix.
 - The console keeps tokens in memory only: `oidcSettings` sets an in-memory user store, because oidc-client-ts defaults to `sessionStorage`. `src/auth/storage.test.tsx` fails if a token reaches web storage.
 - The console calls the API only through `src/api/client.ts` (bearer, `X-Tenant`, one refresh on `401`). The client is rebuilt per tenant; get it with `useApi()`.
+- Model output is rendered only through `console/src/components/Markdown.tsx`, which builds React elements (ADR 0016). ESLint fails on `dangerouslySetInnerHTML` and `innerHTML` assignments; never work around it.
 - `console/openapi.json` and `console/src/api/schema.d.ts` are generated (`make console-types`). Never edit them by hand; CI fails when either differs from the API.
 - Never edit a prompt file in `prompts/` once it is on `main`: add `vN+1.md`. The highest version is live, and the hash in old ledger rows and baselines must keep meaning the text it was made from. A module that starts using a prompt adds its name to `REQUIRED` in `llm/prompts.py`.
 - `ruff format` reformats Python blocks in Markdown; `docs/` is excluded for that reason.
