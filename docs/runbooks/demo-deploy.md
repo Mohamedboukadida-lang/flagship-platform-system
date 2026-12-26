@@ -65,6 +65,15 @@ rm /tmp/lotse-secret.json
 
 The database passwords take effect when Postgres first starts. Changing them later means changing them in Postgres too.
 
+A model endpoint that needs a key (`apiKey: true` in the chart's `llm.providers` or `embeddings`) reads it from the same secret: `LOTSE_LLM_<NAME>_API_KEY` per chat provider, `LOTSE_EMBED_API_KEY` for embeddings. `put-secret-value` replaces the whole object, so merge the new key into the current value. The key is typed at a prompt, so it stays out of the shell history:
+
+```bash
+aws secretsmanager get-secret-value --secret-id lotse-demo/app --query SecretString --output text \
+  | python3 -c 'import getpass, json, sys; d = json.load(sys.stdin); d["LOTSE_LLM_HOSTED_API_KEY"] = getpass.getpass("key: ", stream=sys.stderr); print(json.dumps(d))' > /tmp/lotse-secret.json
+```
+
+Then put it and remove the file, as above. The release copies the secret into the cluster on the next deploy; a running pod sees a changed key only after it restarts.
+
 ## 4. GitHub settings
 
 Repository variables (Settings, Secrets and variables, Actions, Variables), from `terraform output`:
@@ -128,3 +137,16 @@ This deletes the node and its database; tenant files stay in the bucket, and the
 - The k3s channel and the cert-manager chart are not pinned to exact versions yet.
 - No HTTP to HTTPS redirect yet.
 - No database backups yet (M1). The demo holds seed data only.
+- No chat model endpoint and no embeddings endpoint yet: Ollama does not fit on the node (owner decision 2026-12-20), and where the models run is open (`docs/pending.md`). Until then uploads retry and fail, and chat turns end with an `error` event.
+- Memory on the 4 GiB node, as planned. Limits are from the chart; the expected use is an estimate, except the reranker (ADR 0010). Measure with `kubectl top pod -A` on the first apply.
+
+  | Pod | Request | Limit | Expected use |
+  | --- | --- | --- | --- |
+  | API, with the reranker | 768Mi | 1280Mi | 0.7 to 1 GiB (reranker 660 MiB resident, 940 MiB peak) |
+  | Worker, 2 jobs at once | 256Mi | 1Gi | depends on the document; measure on a 50-page PDF |
+  | Keycloak | 768Mi | 1Gi | 0.6 to 0.8 GiB |
+  | Postgres | 256Mi | 1Gi | 0.2 to 0.4 GiB |
+  | Redis | 32Mi | 128Mi | under 50 MiB |
+  | k3s, Traefik, CoreDNS, cert-manager | | | about 0.5 GiB |
+
+  During a rollout a second API pod runs until the first stops, about 0.7 GiB more for a minute. If the node runs short, turn the reranker off (`rerank.enabled: false`, API back to 256Mi / 512Mi) before adding replicas.

@@ -13,17 +13,30 @@ secrets:
   # An existing Secret holding these keys (URL-safe values: letters, digits, underscore):
   #   POSTGRES_PASSWORD, LOTSE_APP_DB_PASSWORD, LOTSE_PLATFORM_DB_PASSWORD,
   #   KEYCLOAK_DB_PASSWORD, KEYCLOAK_ADMIN_PASSWORD, LOTSE_DEMO_PASSWORD
+  # and, only for endpoints that need one (apiKey: true below):
+  #   LOTSE_LLM_<NAME>_API_KEY per chat provider, LOTSE_EMBED_API_KEY
+  # A key the values ask for and the Secret lacks stops the pod from starting.
   existingSecret: lotse-secrets
   # Throwaway clusters only: let the chart create that Secret from `values`.
   create: false
   values: {}
 
 api:
-  replicas: 2
+  # One pod: with the reranker each API process holds about 650 MiB more (ADR 0010), on a
+  # 4 GiB node (owner decision 2026-12-26). A rollout still starts the new pod before the
+  # old one stops.
+  replicas: 1
   prefix: /api
+  # Sized for the reranker (resident about 660 MiB, 940 MiB at its peak). Without it,
+  # 256Mi / 512Mi is enough.
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
-    limits: { memory: 512Mi }
+    requests: { cpu: 100m, memory: 768Mi }
+    limits: { memory: 1280Mi }
+
+# Cross-encoder reranker in the API process (ADR 0010). The model is in the image.
+# Off: the fused order of keyword and vector search stands.
+rerank:
+  enabled: true
 
 # The job worker (python -m lotse.worker): same image as the API.
 worker:
@@ -43,6 +56,26 @@ worker:
 embeddings:
   baseUrl: ""
   model: nomic-embed-text
+  # true: the endpoint needs a key, read from the Secret's LOTSE_EMBED_API_KEY.
+  apiKey: false
+
+# Chat models (ADR 0009). Where they run for the demo is not decided yet (docs/pending.md).
+llm:
+  # OpenAI-compatible endpoints by name: lower-case letters and digits. Empty: the
+  # application default, an Ollama at localhost, which the cluster does not have, so chat
+  # turns end with an error event until an endpoint is set. Example:
+  #   ollama:
+  #     baseUrl: http://ollama.internal:11434/v1
+  #     timeoutSeconds: 120   # optional, per network phase
+  #     apiKey: false         # true: Secret key LOTSE_LLM_OLLAMA_API_KEY, API pods only
+  providers: {}
+  # Tier to ordered targets, as LOTSE_LLM_TIERS (settings.py), e.g.
+  #   strong: [{ provider: ollama, model: "qwen2.5:7b" }]
+  # Empty: the application default, every tier on the provider named "ollama". Set
+  # together with providers when that name is not used.
+  tiers: {}
+  # The day the prices in tiers were checked (YYYY-MM-DD). Empty: the application default.
+  pricesAsOf: ""
 
 # Let only the API and worker pods reach the instance metadata endpoint (ADR 0008). Needs a
 # network policy controller (k3s ships one); harmless where pods get no instance role.

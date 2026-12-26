@@ -65,3 +65,35 @@ capabilities:
 - name: LOTSE_PLATFORM_DATABASE_URL
   value: postgresql://lotse_platform:$(LOTSE_PLATFORM_DB_PASSWORD)@{{ $db }}:5432/lotse
 {{- end -}}
+
+{{/* LOTSE_LLM_PROVIDERS without keys. Names must survive case-folded variable names. */}}
+{{- define "lotse.llmProviders" -}}
+{{- $out := dict -}}
+{{- range $name, $provider := .Values.llm.providers -}}
+{{- if not (regexMatch "^[a-z][a-z0-9]*$" $name) -}}
+{{- fail (printf "llm.providers: name %q must be lower-case letters and digits" $name) -}}
+{{- end -}}
+{{- $entry := dict "base_url" (required (printf "llm.providers.%s.baseUrl is required" $name) $provider.baseUrl) -}}
+{{- with $provider.timeoutSeconds -}}
+{{- $_ := set $entry "timeout_seconds" . -}}
+{{- end -}}
+{{- $_ := set $out $name $entry -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/* Chat provider keys from the Secret, merged by settings into their provider (API only). */}}
+{{- define "lotse.llmKeyEnv" -}}
+{{- range $name, $provider := .Values.llm.providers }}
+{{- if $provider.apiKey }}
+{{ include "lotse.secretEnv" (dict "ctx" $ "key" (printf "LOTSE_LLM_%s_API_KEY" (upper $name)) "name" (printf "LOTSE_LLM_PROVIDERS__%s__API_KEY" $name)) }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/* The embeddings key from the Secret, when the endpoint needs one (API and worker). */}}
+{{- define "lotse.embedKeyEnv" -}}
+{{- if .Values.embeddings.apiKey }}
+{{ include "lotse.secretEnv" (dict "ctx" . "key" "LOTSE_EMBED_API_KEY") }}
+{{- end }}
+{{- end -}}

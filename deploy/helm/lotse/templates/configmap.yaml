@@ -17,6 +17,16 @@ data:
   LOTSE_EMBED_BASE_URL: {{ . | quote }}
   {{- end }}
   LOTSE_EMBED_MODEL: {{ .Values.embeddings.model | quote }}
+  {{- with .Values.llm.providers }}
+  # Endpoints only; keys come from the Secret (lotse.llmKeyEnv).
+  LOTSE_LLM_PROVIDERS: {{ include "lotse.llmProviders" $ | quote }}
+  {{- end }}
+  {{- with .Values.llm.tiers }}
+  LOTSE_LLM_TIERS: {{ toJson . | quote }}
+  {{- end }}
+  {{- with .Values.llm.pricesAsOf }}
+  LOTSE_LLM_PRICES_AS_OF: {{ . | quote }}
+  {{- end }}
   LOTSE_OIDC_AUDIENCE: lotse-api
   {{- if .Values.keycloak.enabled }}
   # The issuer is the public URL found in tokens; keys are fetched inside the cluster.

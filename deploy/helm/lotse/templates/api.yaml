@@ -34,7 +34,15 @@ spec:
           ports: [{ containerPort: 8000, name: http }]
           envFrom:
             - configMapRef: { name: {{ $name }}-config }
-          env: {{- include "lotse.appDbEnv" . | nindent 12 }}
+          env:
+            {{- include "lotse.appDbEnv" . | nindent 12 }}
+            {{- with (include "lotse.embedKeyEnv" . | trim) }}{{ . | nindent 12 }}{{ end }}
+            {{- with (include "lotse.llmKeyEnv" . | trim) }}{{ . | nindent 12 }}{{ end }}
+            {{- if .Values.rerank.enabled }}
+            # The model the image carries (deploy/models/rerank.json).
+            - name: LOTSE_RERANK_MODEL_DIR
+              value: /app/models/rerank
+            {{- end }}
           securityContext:
             {{- include "lotse.containerSecurity" . | nindent 12 }}
             readOnlyRootFilesystem: true

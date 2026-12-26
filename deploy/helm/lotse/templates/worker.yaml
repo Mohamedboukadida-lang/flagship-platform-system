@@ -44,6 +44,7 @@ spec:
             - name: LOTSE_WORKER_CONCURRENCY
               value: {{ .Values.worker.concurrency | quote }}
             {{- include "lotse.appDbEnv" . | nindent 12 }}
+            {{- with (include "lotse.embedKeyEnv" . | trim) }}{{ . | nindent 12 }}{{ end }}
           securityContext:
             {{- include "lotse.containerSecurity" . | nindent 12 }}
             readOnlyRootFilesystem: true
