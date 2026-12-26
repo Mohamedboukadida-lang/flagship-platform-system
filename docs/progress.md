@@ -20,6 +20,26 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-26 · demo models in the cluster (ADR 0015)
+
+- Terraform: the demo node defaults to `m7i.xlarge` with a 50 GB disk. The plan test asserts the defaults are not burstable and leave room for the models, and that the node takes its size and disk from the variables.
+- Chart (`templates/ollama.yaml`, `files/ollama-pull.sh`):
+  - `ollama.enabled` (default true): a StatefulSet with a 20Gi model volume, Ollama 0.40.25 (the baseline's version) as uid 1000 on a read-only root filesystem.
+  - An init container pulls `ollama.models` and skips those already on the volume, so restarts need no network.
+  - Every model stays loaded (`OLLAMA_KEEP_ALIVE=-1`, one request at a time each, 8k context). `OLLAMA_NO_CLOUD=1`.
+  - 9Gi request and 10Gi limit, from a measurement.
+  - A network policy lets only the release's API and worker pods connect.
+  - With no explicit endpoints, `LOTSE_EMBED_BASE_URL` and `LOTSE_LLM_PROVIDERS` point at the in-cluster Service, so the release script is unchanged.
+- Runbook: cost (about 0.24 USD an hour, stop outside demo hours), the first-install pull and its recovery, memory table for 16 GiB. ADR 0015 carries the measured memory. AGENTS.md says where Ollama runs.
+- Verified:
+  - `terraform fmt`, `validate` and `test` (Terraform 1.17.2): 5 pass. Setting the default back to `t3.medium`, or the disk back to 30 GB, fails the test.
+  - `helm lint` and `helm template` with the CI values, with explicit providers and embeddings (which win over the in-cluster defaults), and with `ollama.enabled=false` (no Ollama object or endpoint rendered, as before). kubeconform `-strict` against Kubernetes 1.33: all resources valid in the three variants.
+  - The pinned image as uid 1000, read-only root, with the chart's environment: the init script finds a model already on the volume with no network; embeddings return 768 dimensions; `qwen2.5:3b` answers; no outbound call with `OLLAMA_NO_CLOUD=1`.
+  - Memory with the three models loaded at an 8k context: 8.3 GiB, 8.6 GiB at peak during a 3,600-token prompt to the 7B.
+  - `make check` (unchanged Python). gitleaks: no leaks.
+- Not verified: a real pull from the registry (blocked in this session), anything in Kubernetes, and timings on the node. Checks for the first apply are in `docs/pending.md`.
+- Next: M3 (console v1), or the first apply once the owner approves it.
+
 ### 2026-12-26 · demo model hosting decided
 
 - Owner decision, ADR 0015: the demo node becomes an `m7i.xlarge` (16 GiB, not burstable) with Ollama in the cluster for embeddings and the `cheap` and `strong` tiers. No hosted model, no key. Alternatives weighed: hosted EU chat with Ollama for embeddings, a GPU node on demand, Graviton, no models.

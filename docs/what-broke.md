@@ -2,6 +2,12 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-26 · demo models slice
+
+**Ollama called ollama.com by itself.** Running the pinned image to test the chart's settings, the server log showed two outbound requests at start: model recommendations and a "cloud cache" of model tags. No tenant data is in them, but a privacy-first deployment should not reach a third party unasked. `OLLAMA_NO_CLOUD=1` (listed by `ollama serve --help`) stops both; checked by the log of a fresh start.
+
+**The build session cannot reach the Ollama registry.** `registry.ollama.ai` is not allowed by this environment's network, so the init container's pull was tested only on the path where the model is already on the volume (copied from the local cache). The first real pull happens on the demo node.
+
 ## 2026-12-26 · M2 slice 10
 
 **A settings error printed the values it rejected.** While checking how a provider key reaches settings, a key for a provider missing from `LOTSE_LLM_PROVIDERS` failed validation with `input_value={'api_key': '<the key>'}` in the message. Any invalid setting did the same: a malformed database URL would print its password. The API and worker log that error at startup, so it would have reached the cluster's logs. Fixed with `hide_input_in_errors=True` on `Settings`, `StorageSettings` and `MigrationSettings`. It has to be on the settings class itself: set on the nested `LLMProvider` model alone, the key still showed. A unit test checks that a rejected value is absent from the message.
