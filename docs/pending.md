@@ -68,7 +68,7 @@ Notes for later slices:
 - First apply (slice 10, unverified): run the runbook's metadata checks; check that DNS, Traefik and cert-manager still work with the `kube-system` and `cert-manager` policies; measure the worker's memory on a 50-page PDF against its 1 GiB limit (concurrency 2).
 - The worker has no liveness probe: a hung worker stays up. Its leases expire, so jobs move to another worker, but with one replica nothing runs. Add a heartbeat file and an exec probe if it happens.
 - The object store is not in `/readyz`, on purpose: the spec's readiness checks database and Redis, and an S3 hiccup should not take down endpoints that never touch files. Missing S3 access shows on upload instead; `deploy/smoke.sh` does not upload yet, so add an upload step.
-- The console's direct browser uploads (M3) need a CORS rule on the files bucket.
+- ~~The console's direct browser uploads (M3) need a CORS rule on the files bucket.~~ Done in M3 slice 4.
 - The Terraform lock files are still uncommitted: the build session installs the AWS provider from a local mirror of `releases.hashicorp.com` (the registry is blocked there), which records only one platform's hash.
 
 Cut order if time runs short: MCP server, router, semantic cache, memory, forensics diff.
@@ -192,17 +192,26 @@ Draft slice list (2026-12-26). Confirm or reorder; each slice ends with its chec
 | ~~1~~ | ~~API gaps the console needs: `GET /v1/tenants` (the caller's memberships, from the token alone), `GET /v1/collections/{id}/documents` (title, status, version; newest first, paged), `GET /v1/documents/{document_id}/chunks/{chunk_id}` (the cited passage: title, heading path, text, and whether it is still the current version)~~ | Done 2026-12-26 (see `docs/progress.md`). Also: `failure_reason` on every document, for the status badge |
 | ~~2~~ | ~~Console scaffold: `console/` with Vite, React, TypeScript (strict), ESLint, Vitest, Testing Library and MSW. `openapi.json` exported from the app by a script, committed, and `src/api/schema.d.ts` generated from it with openapi-typescript. `make console-check`; a CI job runs it and fails when the committed OpenAPI document differs from the backend's~~ | Done 2026-12-26 (see `docs/progress.md`) |
 | ~~3~~ | ~~Auth and API client: `AuthProvider` (oidc-client-ts, code flow with PKCE, tokens in memory only, silent refresh with the rotating refresh token), tenant picker from `GET /v1/tenants`, fetch wrapper (bearer, `X-Tenant`, one refresh on `401` then login, problem details as errors), `RequirePermission`, app shell and routes~~ | Done 2026-12-26 (see `docs/progress.md`) |
-| 4 | Documents page: collections (list, create), upload (SHA-256 in the browser, register, `PUT` with the signed headers, complete), document table with status badges that poll while anything is processing. Bucket CORS for the browser's `PUT`: RustFS in `ensure-bucket`, S3 in Terraform (the public origin only) | Component tests for the four view states and the upload sequence; a real upload through the browser to RustFS in the local stack; `terraform test` covers the CORS rule |
+| ~~4~~ | ~~Documents page: collections (list, create), upload (SHA-256 in the browser, register, `PUT` with the signed headers, complete), document table with status badges that poll while anything is processing. Bucket CORS for the browser's `PUT`: RustFS in `ensure-bucket`, S3 in Terraform (the public origin only)~~ | Done 2026-12-26 (see `docs/progress.md`). Not shown: a document reaching `ready` through the console (no model here) |
 | 5 | Chat page: thread list, messages with citation markers per sentence, composer, the stream hook (`Idempotency-Key` per send, `Last-Event-ID` on reconnect, a new key after `stream_lost`), stage labels while the answer is generated (ADR 0014: no text until it is validated), citation popover that loads the passage, feedback buttons, one sanitising Markdown component | Component tests: composer, citation popover (passage, and the gone-source case), stream parsing including split frames, each of the four view states; keyboard access and a live region for the answer |
 | 6 | Serving: `console.Dockerfile` (static build on unprivileged nginx, SPA fallback, CSP and security headers), console Deployment and Service in the chart, ingress `/` to the console, the deploy workflow builds and pushes the image | `helm lint` and render; kubeconform; the image serves `index.html` for a deep link and the assets with long caching |
 | 7 | End to end: Playwright against the local stack (compose, API, worker, console), with a stub OpenAI-compatible model server in the tests (deterministic embeddings, an answer that cites its first source), so CI needs no model. axe on the chat and documents pages. A CI job runs it | The exit gate: log in, upload, ask, click a citation, in CI. Once by hand against real Ollama, written down |
+
+Notes from slice 4:
+
+- The console polls only while a document is `processing`, not `pending` as slice 1's note says: `pending` waits for an upload that may never come (a tab closed mid-upload), and the page would then poll for ever. A page that started the upload refreshes itself after each file.
+- A failed ingest shows as failed only after the job's last retry: five attempts with backoff (10 s, 40 s, 160 s, 640 s) put that about 14 minutes after the upload, all of it shown as "Processing". The console cannot tell a slow ingest from a retrying one. If that matters, the documents list could say how many attempts are left; it needs a field from the jobs side, so it is an API change.
+- Abandoned uploads stay `pending` and are listed as "Waiting for upload". Registering the same file again resumes them with a fresh URL. Nothing cleans them up yet.
+- Files go one at a time, in the order chosen. Each file is read into memory once (25 MiB at most) so that the hashed bytes are the bytes sent.
+- The S3 CORS rule allows `https://<demo host>` only. With `domain_name` set, that is the domain, so the sslip.io address can no longer upload. `ensure-bucket` replaces the local rule on every run and sets none when `LOTSE_CONSOLE_URL` is empty; in AWS that variable is not set and the workload has no permission to change the rule.
+- No new variables: `ensure-bucket` reads `LOTSE_CONSOLE_URL`, which Keycloak already used. On an existing local stack, run `make up` once more to add the CORS rule.
 
 Notes from slice 3:
 
 - A reload signs in again: tokens are in memory only, so the console has none after a reload. The sign-in page appears and one click goes through Keycloak's own session without the password form (checked against the local Keycloak). An automatic redirect on load, or a silent check with `prompt=none`, would skip the click; decide with slice 5's UX.
 - The chosen tenant's slug is kept in `localStorage` (`lotse.tenant`) so a reload reopens it. It is not a secret; a slug the user no longer belongs to is ignored.
 - Tenant-scoped query keys start with `["tenant", slug]` (`src/api/queryKeys.ts`). Every later page keys its data that way.
-- No styling yet: the shell is unstyled semantic HTML. Styling comes with the documents page.
+- ~~No styling yet.~~ Slice 4 added a plain stylesheet (`src/styles.css`, no framework, light and dark from the system).
 
 Notes from slice 2:
 

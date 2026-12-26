@@ -9,7 +9,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
-| M3 Console v1 | 18 Jan to 31 Jan | Planned (slice list in `docs/pending.md`); starting early | End-to-end test: log in, upload, ask, click a citation |
+| M3 Console v1 | 18 Jan to 31 Jan | In progress, started early: slices 1 to 4 of 7 done (list in `docs/pending.md`) | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
@@ -19,6 +19,20 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-26 · M3 slice 4 (documents page and bucket CORS)
+
+- Bucket CORS. Locally, `ensure-bucket` (run by `make up`) sets a rule from `LOTSE_CONSOLE_URL`: `PUT` only, the two headers the presigned signature fixes (`content-type`, `x-amz-checksum-sha256`), one origin, replacing any earlier rule. In AWS the storage module sets the same rule for `https://<demo host>`; its `upload_origin` variable accepts one https origin only.
+- Documents page (`console/src/features/documents/`): the collections list with the open collection in `?collection=`, a form to create one, and the document table with status badges, a failure reason, and "Load more". While any document is `processing` the table polls every 2 s. Uploads hash the file in the browser (SHA-256, base64), register it, `PUT` it to the store with the signed headers through plain `fetch` (the store never sees the access token), then complete. A file the collection already has is not sent again. Files of another type or over 25 MB are refused before any request. Upload and create show only with `documents:write`.
+- A plain stylesheet for the shell and the page (`src/styles.css`).
+- Verified:
+  - `make console-check`: 64 tests (30 new), type check, lint, build. `make check`: 432 unit tests. `make test-int`: 281 passed, 7 skipped. gitleaks: no leaks.
+  - Terraform: `fmt`, `validate`, and `terraform test` with 6 runs passing (the CORS rule in the storage module's run, its wiring for the sslip.io host and for an own domain, and a wildcard origin refused). Two mutants of the rule and its wiring (also allowing `GET`; the wrong origin) both failed the tests.
+  - Against RustFS: a preflight from the console's origin answers 200 with the origin echoed; another origin and another method get 403 (integration test, which also shows a second run replacing the rule).
+  - Component tests: loading, empty, error with retry, and content for both lists; the upload sequence (request order, body, the store getting the signed headers and no bearer or `X-Tenant`); a duplicate; a refused store `PUT` that is not completed; type and size refused locally; the table refreshing after upload; polling until ready; a reader without write controls. 18 mutants of the upload, the hooks, the page and the badge: all killed (one first written as a no-op, see `docs/what-broke.md`).
+  - By hand, in headless Chromium against the local stack (Keycloak, API, worker, Vite, RustFS): `alice` created a collection through the form, chose a synthetic Markdown file, and the browser sent register (201), `PUT` to `localhost:9000` with the two signed headers and no bearer (200), and complete (202); the row showed "Processing". The same file again: "Already in this collection", no store request. With no model here, ingest failed on every attempt; on a page left open without a reload for 827 s, polling (412 list requests, all 200) moved the badge to "Failed" with the API's reason, then stopped. In that time the console renewed its token three times and the API accepted all four tokens, which slice 3 had left unshown.
+  - Not shown: a document reaching `ready` through the console (no embedding model in this build environment; slice 7's stub model server will cover it in CI).
+- Next: slice 5 (chat page).
 
 ### 2026-12-26 · M3 slice 3 (auth, tenant picker, API client)
 

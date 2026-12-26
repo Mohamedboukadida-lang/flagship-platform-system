@@ -2,7 +2,15 @@
 
 Problems hit and how they were fixed. Newest first.
 
-## 2026-12-26 · M3 slice 3
+## 2026-12-26 · M3 slice 4
+
+**A `terraform test` run sees only a module's outputs.** The first CORS assertions in the demo run read `module.storage.aws_s3_bucket_cors_configuration.files` and failed with "Unsupported attribute": from the root, a module is its outputs. Fix: the rule itself is asserted in the storage module's own run (as the bucket's other settings already were), the module outputs `upload_origin`, and the demo runs check that output for both host forms.
+
+**`FormEvent` is deprecated in the React 19 types.** typescript-eslint flagged it ("FormEvent doesn't actually exist"). Fix: `SubmitEvent` for the form handler.
+
+**The console's type check has no Node types.** Tests that hashed with `node:crypto` ran under Vitest but failed `tsc` and lint. Adding `@types/node` to the app for a test was the wrong trade. Fix: fixed SHA-256 values in the tests (FIPS 180-2's `abc` vector and values computed with Python's `hashlib`), which also checks the browser code against an independent implementation.
+
+**A mutant that changed nothing.** The "no next page" mutant added a second `getNextPageParam` before the real one; in an object literal the later key wins, so it survived without testing anything. Rerun on the real key: killed.
 
 **oidc-client-ts keeps tokens in web storage by default.** Its user store defaults to `sessionStorage` and its state store to `localStorage`; the spec wants tokens in memory only. Fix: an in-memory user store and a `sessionStorage` state store (the PKCE verifier has to survive the redirect and is deleted on return), set in `oidcSettings`. A test runs the real library against a mocked Keycloak and fails on either default (both checked by putting the default back).
 
