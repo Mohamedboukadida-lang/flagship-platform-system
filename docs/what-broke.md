@@ -2,6 +2,14 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-26 · M3 slice 2
+
+**The newest TypeScript could not be used.** npm's latest is 7.1, but typescript-eslint accepts only `<6.1` and openapi-typescript only `^5`. Fix: TypeScript 5.9.3, the newest release both accept.
+
+**MSW 3 renamed the option that refuses unmocked requests.** `server.listen({ onUnhandledRequest: "error" })` failed the type check; MSW 3 calls it `onUnhandledFrame`. Found by `tsc`, checked against the installed type definitions.
+
+**The test for refused requests passed for the wrong reason.** It asserted that `fetch` rejects, but a request that MSW let through also rejects: the test host does not resolve. Both reject with `fetch failed`; only the cause differs. Fix: the test checks that the cause comes from MSW. With the option set to `bypass`, the test now fails.
+
 ## 2026-12-26 · demo models slice
 
 **Ollama called ollama.com by itself.** Running the pinned image to test the chart's settings, the server log showed two outbound requests at start: model recommendations and a "cloud cache" of model tags. No tenant data is in them, but a privacy-first deployment should not reach a third party unasked. `OLLAMA_NO_CLOUD=1` (listed by `ollama serve --help`) stops both; checked by the log of a fresh start.

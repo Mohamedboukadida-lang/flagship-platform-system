@@ -33,13 +33,18 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Run the job worker | `make worker` (SIGTERM or Ctrl+C lets running jobs finish) |
 | Smoke test, local | `API_URL=http://localhost:8000 AUTH_URL=http://localhost:8080/auth SMOKE_PASSWORD=demo_dev deploy/smoke.sh` |
 | Chart | `helm lint deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml` |
+| Console: install (Node 22) | `make console-setup` |
+| Console: OpenAPI document and types match the API, then type check, lint, tests, build | `make console-check` |
+| Console: after changing a route or schema, regenerate and commit both files | `make console-types` |
 | Terraform | `terraform fmt -check -recursive deploy/terraform`, then `validate` and `test` in `envs/demo` |
 | RAG baseline (needs `make up` and Ollama with the models in `evals/README.md`; hours without the cache) | `LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag` |
 | Check the faithfulness judge against hand labels (before changing its prompt or model) | `uv run python -m lotse.evals.judge_check` |
 
-CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, gitleaks and `make audit`, an image build, and the Terraform and Helm checks. A change is acceptable only when these pass.
+CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, gitleaks and `make audit`, an image build, and the Terraform and Helm checks. A change is acceptable only when these pass.
 
 Package manager: **uv** only. Python 3.12. Exact versions are in `uv.lock`; change dependencies with `uv add` or `uv lock`, never by editing the lock.
+
+Console: **npm** with Node 22. Exact versions are in `console/package-lock.json` (`.npmrc` saves exact versions); change them with `npm install`, never by editing the lock. TypeScript stays on 5.x until typescript-eslint and openapi-typescript support 7.
 
 Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin), `bob` (approver), `carol` (member) in tenant `acme`; `dave` (admin) in `globex`.
 
@@ -53,6 +58,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - `make setup` copies `.env.example` only when `.env` is missing. After pulling a change that adds variables (the `LOTSE_S3_*` ones, for example), copy the new lines yourself or `make up` fails.
 - Routers declare the tenant session as `db.TenantSession`, never `Depends(tenant_session)`: the default scope of a dependency with `yield` commits after the response is sent.
 - Object keys go through `storage.object_key(tenant_id, ...)`. Never build a key by hand: every storage call checks the tenant prefix.
+- `console/openapi.json` and `console/src/api/schema.d.ts` are generated (`make console-types`). Never edit them by hand; CI fails when either differs from the API.
 - Never edit a prompt file in `prompts/` once it is on `main`: add `vN+1.md`. The highest version is live, and the hash in old ledger rows and baselines must keep meaning the text it was made from. A module that starts using a prompt adds its name to `REQUIRED` in `llm/prompts.py`.
 - `ruff format` reformats Python blocks in Markdown; `docs/` is excluded for that reason.
 - The API is served under `LOTSE_API_PREFIX` (`/api` in the cluster, empty locally). `/healthz` and `/readyz` always exist without the prefix.
@@ -87,7 +93,9 @@ Object store: S3 in AWS, RustFS locally and in CI (boto3, only in `core/storage.
 
 Ollama serves every model tier (ADR 0009). On the demo it runs in the chart (`templates/ollama.yaml`, ADR 0015). It is not in `compose.yaml`: locally it runs by hand for evaluations (`evals/README.md`).
 
-Planned by the spec, not installed yet: LangGraph, the React console.
+Console (`console/`): React 19, Vite 8, TypeScript 5.9 (strict), ESLint with typescript-eslint, Vitest with Testing Library and MSW, types from openapi-typescript.
+
+Planned by the spec, not installed yet: LangGraph, TanStack Query and oidc-client-ts in the console.
 
 ## Layout (directories without files yet are created when their first real file lands)
 

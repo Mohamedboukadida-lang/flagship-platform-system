@@ -20,6 +20,18 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-26 · M3 slice 2 (console scaffold and generated types)
+
+- `console/`: Vite 8, React 19, TypeScript 5.9 (strict, `noUncheckedIndexedAccess`), ESLint (typescript-eslint strict and stylistic with type information, React hooks, React refresh), Vitest 5 with jsdom, Testing Library and MSW 3. Exact versions; `package-lock.json` committed. The app is a heading only; login and pages come in slices 3 to 5.
+- `python -m lotse.openapi` writes the API's OpenAPI document from the code alone (placeholder settings, no `.env`, no connections, no ingress prefix). `console/openapi.json` is committed, and `src/api/schema.d.ts` is generated from it with openapi-typescript.
+- `make console-setup`, `make console-types`, `make console-check`. A new CI job runs the last; `make audit` also audits the console's runtime dependencies.
+- MSW setup: a request no handler answers fails the test.
+- Verified:
+  - `make console-check` passes after a clean `npm ci`: drift checks, `tsc`, ESLint, 4 tests, build. `make check`: 426 unit tests (3 new for the export), 7 contracts kept. gitleaks: no leaks. `npm audit --omit=dev`: 0 vulnerabilities.
+  - The acceptance check, by hand: renaming a field of `TenantList` made `make console-check` fail at the OpenAPI check; after exporting the document but not the types, it failed at openapi-typescript's `--check`. Restored, it passed.
+  - Mutants of the MSW setup (`bypass` for unhandled requests, no handler reset): both caught.
+- Next: slice 3 (auth, tenant picker, API client).
+
 ### 2026-12-26 · M3 slice 1 (API gaps the console needs)
 
 - `GET /v1/tenants`: the caller's active memberships by slug, from the token alone; `X-Tenant` is not read. `core.auth.get_identity` verifies the token and gives an `Identity` (the subject); `get_principal` shares the same check. Migration 0008 adds `list_subject_tenants(sub)`, SECURITY DEFINER, executable by `lotse_platform` only. An unknown subject gets an empty list and no user row.
