@@ -26,5 +26,6 @@ describe("Markdown", () => {
 
   test("markers without a pair, and arithmetic, stay as written", () => {
     expect(html("2 * 3 * 4 and a lone ` and snake_case_name")).toBe("<p>2 * 3 * 4 and a lone ` and snake_case_name</p>");
+    expect(html("x_y_ but _z_")).toBe("<p>x_y_ but <em>z</em></p>");
   });
 });

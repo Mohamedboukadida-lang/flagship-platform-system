@@ -209,11 +209,12 @@ describe("a chat's messages", () => {
   });
 
   test("an answer stored without sentences shows as one block with its sources after it", async () => {
-    const old = msg("m-2", "assistant", "Staff get two days per month.", { citations: [LEAVE] });
+    // Two sentences cited the same passage: without sentences it is listed once.
+    const old = msg("m-2", "assistant", "Staff get two days per month.", { citations: [LEAVE, { ...LEAVE, sentence: 1 }, CANTEEN] });
     fakeChat({ history: { "th-1": [msg("m-1", "user", QUESTION), old] } });
     page();
     const answer = await screen.findByRole("article", { name: "Answer" });
-    expect(within(answer).getByRole("paragraph").textContent).toBe("Staff get two days per month.1");
+    expect(within(answer).getByRole("paragraph").textContent).toBe("Staff get two days per month.12");
   });
 
   test("empty: a new chat says what to do", async () => {
@@ -335,7 +336,8 @@ describe("asking", () => {
     await screen.findByText(/Ask a question/);
     await userEvent.type(composer(), `${QUESTION}{Enter}`);
     const draft = await screen.findByRole("article", { name: "Answer" });
-    await waitFor(() => { expect(draft.querySelector("[aria-live=polite]")).toHaveTextContent("Staff get two days per month.1 Lunch is at noon.2 It accrues monthly.1"); });
+    // Exact text: one space between sentences (the API sends each after the first with one).
+    await waitFor(() => { expect(draft.querySelector("[aria-live=polite]")?.textContent).toBe("Staff get two days per month.1 Lunch is at noon.2 It accrues monthly.1"); });
     expect(draft).toHaveAttribute("aria-busy", "true");
     act(() => { release.open(); });
   });
