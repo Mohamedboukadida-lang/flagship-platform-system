@@ -64,6 +64,25 @@ jobs:
         env:
           LOTSE_TEST_RERANK_MODEL_DIR: models/rerank   # the real-model checks run here
 
+  console:
+    name: Console types, lint, tests and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: make setup
+      - run: make console-setup
+      # Fails when console/openapi.json or the generated types no longer match the API.
+      - run: make console-check
+
   security:
     name: Secret scan and dependency audit
     runs-on: ubuntu-24.04
@@ -78,6 +97,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - run: make audit
 
   image:

@@ -1,8 +1,9 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup check fmt audit test test-int up down migrate seed run worker models
+.PHONY: help setup check fmt audit test test-int up down migrate seed run worker models \
+	console-setup console-types console-check
 
 help:  ## List targets
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 setup:  ## Install dependencies; create .env from the example if missing
 	uv sync --frozen
@@ -21,6 +22,7 @@ fmt:  ## Format and apply safe lint fixes
 
 audit:  ## Check the locked runtime dependencies against known vulnerabilities
 	uv export --frozen --no-dev --no-hashes --no-emit-project -q | uvx pip-audit -r /dev/stdin --disable-pip --no-deps --progress-spinner off
+	cd console && npm audit --omit=dev
 
 test-int:  ## Integration and isolation tests (need the local stack: make up)
 	uv run pytest backend/tests/integration backend/tests/isolation
@@ -48,3 +50,14 @@ run:  ## Run the API with reload on http://localhost:8000
 
 worker:  ## Run the job worker (stop with Ctrl+C; running jobs finish first)
 	uv run python -m lotse.worker --log-config backend/logging.json
+
+console-setup:  ## Install the console's locked dependencies (needs Node 22)
+	cd console && npm ci
+
+console-types:  ## After an API change: export the OpenAPI document, regenerate the console's types
+	uv run python -m lotse.openapi console/openapi.json
+	cd console && npm run gen:api
+
+console-check:  ## Console: OpenAPI document and types match the code, types, lint, tests, build
+	uv run python -m lotse.openapi --check console/openapi.json
+	cd console && npm run check
