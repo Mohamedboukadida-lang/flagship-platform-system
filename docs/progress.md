@@ -20,6 +20,18 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-26 · M3 slice 1 (API gaps the console needs)
+
+- `GET /v1/tenants`: the caller's active memberships by slug, from the token alone; `X-Tenant` is not read. `core.auth.get_identity` verifies the token and gives an `Identity` (the subject); `get_principal` shares the same check. Migration 0008 adds `list_subject_tenants(sub)`, SECURITY DEFINER, executable by `lotse_platform` only. An unknown subject gets an empty list and no user row.
+- `GET /v1/collections/{id}/documents`: newest first, paged (`limit`, `cursor`, `next_cursor`), deleted documents left out, 404 for a collection the caller cannot see. Every document now carries `failure_reason` (null unless `failed`).
+- `GET /v1/documents/{document_id}/chunks/{chunk_id}`: the cited passage (title, heading path, text, version, and `current`), 404 when the caller may not read it, when the chunk belongs to another document, when the document is deleted, or when re-ingesting removed the chunk.
+- Verified:
+  - `make check`: 423 unit tests, 7 contracts kept. `make test-int`: 280 pass, 7 skipped (17 new). gitleaks: no leaks.
+  - New tests: the tenants route (two tenants, a header for another tenant ignored, suspended tenant left out, unknown user empty and not created, 401 without a valid token); `lotse_app` cannot run the new function, `lotse_platform` can. Documents list (order, state, failure reason, deleted left out, pages, malformed cursor, three kinds of 404). Passage (shape, other tenant, removed by re-ingest).
+  - Isolation suite, as `lotse_app` through the services: another tenant's admin, who passes the collection check everywhere, sees neither documents nor passages; a restricted collection needs a grant or the manage permission; a chunk is found only under its own document; a deleted document is neither listed nor quoted; `current` turns false when a newer version is current.
+  - Twelve mutants of the new code (filters, order, the 404s, the access check, the subject function's revoke, identity from the token), all killed.
+- Next: slice 2 (console scaffold and generated types).
+
 ### 2026-12-26 · M3 plan
 
 - Slice list and acceptance checks for M3 in `docs/pending.md`, from spec section 15 and the current API. Seven slices: API gaps, scaffold and generated types, auth, documents page, chat page, serving, end to end.
