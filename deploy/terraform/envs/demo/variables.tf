@@ -39,14 +39,15 @@ variable "route53_zone_id" {
 }
 
 variable "instance_type" {
-  description = "4 GiB is the floor for k3s, Postgres, Keycloak and the API together"
+  description = "16 GiB and not burstable: the stack plus Ollama with three models, which holds the CPUs for seconds per call (ADR 0015)"
   type        = string
-  default     = "t3.medium"
+  default     = "m7i.xlarge"
 }
 
 variable "root_volume_gb" {
-  type    = number
-  default = 30
+  description = "Images plus about 7 GB of models on the Ollama volume (ADR 0015)"
+  type        = number
+  default     = 50
 }
 
 variable "k3s_channel" {

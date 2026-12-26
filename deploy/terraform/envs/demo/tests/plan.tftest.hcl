@@ -44,6 +44,14 @@ run "defaults" {
     condition     = output.files_bucket == "lotse-demo-files-000000000000"
     error_message = "The files bucket name must hold the account id (the release passes it to the chart)."
   }
+  assert {
+    condition     = !startswith(var.instance_type, "t")
+    error_message = "Inference holds the CPUs for seconds; a burstable instance runs out of credits (ADR 0015)."
+  }
+  assert {
+    condition     = var.root_volume_gb >= 50
+    error_message = "The node needs room for the images and about 7 GB of models (ADR 0015)."
+  }
 }
 
 run "own_domain" {
@@ -132,8 +140,8 @@ run "node_gives_pods_the_files_bucket_and_nothing_wider" {
     region              = "eu-central-1"
     subnet_id           = "subnet-00000000"
     security_group_id   = "sg-00000000"
-    instance_type       = "t3.medium"
-    root_volume_gb      = 30
+    instance_type       = "m7i.xlarge"
+    root_volume_gb      = 50
     domain_name         = ""
     k3s_channel         = "stable"
     registry            = "000000000000.dkr.ecr.eu-central-1.amazonaws.com"
@@ -144,6 +152,10 @@ run "node_gives_pods_the_files_bucket_and_nothing_wider" {
     files_bucket_arn    = "arn:aws:s3:::lotse-demo-files-000000000000"
   }
 
+  assert {
+    condition     = aws_instance.node.instance_type == "m7i.xlarge" && aws_instance.node.root_block_device[0].volume_size == 50
+    error_message = "The node takes its size and its disk from the variables."
+  }
   assert {
     condition     = aws_instance.node.metadata_options[0].http_put_response_hop_limit == 2
     error_message = "Pods are one hop away: the API and worker reach the instance role only with a hop limit of 2."
