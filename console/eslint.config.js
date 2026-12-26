@@ -20,6 +20,21 @@ export default tseslint.config(
       globals: globals.browser,
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
+    rules: {
+      // Model output reaches the page only through components/Markdown.tsx, as React
+      // elements (spec section 15, ADR 0016). Nothing is ever inserted as HTML.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
+          message: "Never insert HTML. Render model text with components/Markdown.tsx.",
+        },
+        {
+          selector: "AssignmentExpression > MemberExpression[property.name=/^(innerHTML|outerHTML)$/]",
+          message: "Never insert HTML. Render model text with components/Markdown.tsx.",
+        },
+      ],
+    },
   },
   {
     files: ["**/*.js"],
