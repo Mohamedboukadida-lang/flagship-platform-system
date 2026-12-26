@@ -336,6 +336,21 @@ async def test_a_collection_whose_commit_fails_is_not_reported_as_created(
     assert await admin.fetchval("SELECT count(*) FROM collections") == 0
 
 
+async def test_a_registration_whose_commit_fails_is_not_reported_as_created(
+    lenient_client: httpx.AsyncClient,
+    jwks: Jwks,
+    api: Api,
+    admin: asyncpg.Connection,
+    failing: FailingCommits,
+) -> None:
+    collection = await api.collection()
+    await failing.on("documents")
+    response = await Api(lenient_client, jwks).register(collection)
+    assert response.status_code == 500
+    assert await admin.fetchval("SELECT count(*) FROM documents") == 0
+    assert await admin.fetchval("SELECT count(*) FROM document_versions") == 0
+
+
 async def test_a_complete_whose_commit_fails_queues_nothing_and_can_be_retried(
     lenient_client: httpx.AsyncClient,
     jwks: Jwks,
