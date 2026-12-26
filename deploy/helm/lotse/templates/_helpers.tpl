@@ -25,6 +25,27 @@ app.kubernetes.io/component: {{ .component }}
 {{- required "image.repository is required" .Values.image.repository -}}:{{- required "image.tag is required" .Values.image.tag -}}
 {{- end -}}
 
+{{/* The console image; its tag defaults to the API's, since both are built from one commit. */}}
+{{- define "lotse.consoleImage" -}}
+{{- required "console.image.repository is required" .Values.console.image.repository -}}:{{- .Values.console.image.tag | default .Values.image.tag | required "image.tag is required" -}}
+{{- end -}}
+
+{{/* Origin of the presigned upload URLs: the endpoint for an S3-compatible server (path-style
+     addresses), otherwise the bucket's virtual-hosted AWS address. */}}
+{{- define "lotse.objectStoreOrigin" -}}
+{{- $origin := "" -}}
+{{- with .Values.objectStore.endpointUrl -}}
+{{- $u := urlParse . -}}
+{{- $origin = printf "%s://%s" $u.scheme $u.host -}}
+{{- else -}}
+{{- $origin = printf "https://%s.s3.%s.amazonaws.com" (required "objectStore.bucket is required" .Values.objectStore.bucket) .Values.objectStore.region -}}
+{{- end -}}
+{{- if not (regexMatch "^https?://[a-z0-9.-]+(:[0-9]{1,5})?$" $origin) -}}
+{{- fail (printf "objectStore: %q is not an origin the console's CSP can name" $origin) -}}
+{{- end -}}
+{{- $origin -}}
+{{- end -}}
+
 {{- define "lotse.publicUrl" -}}
 {{- if .Values.ingress.tls.enabled -}}https{{- else -}}http{{- end -}}://{{- required "host is required" .Values.host -}}
 {{- end -}}

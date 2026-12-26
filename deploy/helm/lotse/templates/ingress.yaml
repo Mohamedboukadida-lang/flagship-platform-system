@@ -33,4 +33,11 @@ spec:
               service: { name: {{ $name }}-keycloak, port: { name: http } }
           {{- end }}
           {{- end }}
+          {{- if .Values.console.enabled }}
+          # Everything else is the console: the longest matching prefix wins.
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: {{ $name }}-console, port: { name: http } }
+          {{- end }}
 {{- end }}

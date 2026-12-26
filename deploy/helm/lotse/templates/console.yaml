@@ -1,0 +1,60 @@
+{{- if .Values.console.enabled }}
+{{- $name := include "lotse.name" . -}}
+# The web console: static files on unprivileged nginx (deploy/docker/console.Dockerfile).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-console
+  labels: {{- include "lotse.labels" (dict "ctx" . "component" "console") | nindent 4 }}
+spec:
+  replicas: {{ .Values.console.replicas }}
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: {{- include "lotse.selector" (dict "ctx" . "component" "console") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "lotse.labels" (dict "ctx" . "component" "console") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101       # the nginx user of the image
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: console
+          image: {{ include "lotse.consoleImage" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ containerPort: 8080, name: http }]
+          env:
+            # Uploads go straight to the bucket with presigned URLs, so the CSP allows its origin.
+            - name: LOTSE_CONNECT_SRC
+              value: {{ include "lotse.objectStoreOrigin" . | quote }}
+          securityContext:
+            {{- include "lotse.containerSecurity" . | nindent 12 }}
+            readOnlyRootFilesystem: true
+          resources: {{- toYaml .Values.console.resources | nindent 12 }}
+          readinessProbe: { httpGet: { path: /, port: http }, periodSeconds: 5, failureThreshold: 3 }
+          livenessProbe: { httpGet: { path: /, port: http }, periodSeconds: 10, failureThreshold: 3 }
+          # The entrypoint writes the server configuration at start; nginx keeps its pid and
+          # temporary files in /tmp.
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: conf, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-console
+  labels: {{- include "lotse.labels" (dict "ctx" . "component" "console") | nindent 4 }}
+spec:
+  selector: {{- include "lotse.selector" (dict "ctx" . "component" "console") | nindent 4 }}
+  ports: [{ name: http, port: 8080, targetPort: http }]
+{{- end }}

@@ -131,6 +131,16 @@ jobs:
             | docker run --rm -i --entrypoint env lotse-api:ci -i /app/.venv/bin/python -m lotse.modules.ingestion.runner text/plain \
             | grep -q '"chunks"'
 
+  console-image:
+    name: Build the console image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f deploy/docker/console.Dockerfile -t lotse-console:ci .
+      - name: Deep links, caching, security headers, read-only root, a refused CSP value
+        run: deploy/docker/console-check.sh lotse-console:ci
+
   infra:
     name: Terraform and Helm static checks
     runs-on: ubuntu-24.04
@@ -152,4 +162,9 @@ jobs:
       - name: helm lint and render
         run: |
           helm lint deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml
-          helm template lotse deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml > /dev/null
+          helm template lotse deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml > rendered.yaml
+      # go install checks the module against the Go checksum database.
+      - name: The rendered manifests match the Kubernetes schemas
+        run: |
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+          "$(go env GOPATH)/bin/kubeconform" -strict -summary -kubernetes-version 1.34.0 rendered.yaml

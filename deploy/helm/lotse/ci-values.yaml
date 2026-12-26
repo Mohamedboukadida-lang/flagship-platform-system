@@ -12,6 +12,9 @@ secrets:
     KEYCLOAK_DB_PASSWORD: ci_only_keycloak
     KEYCLOAK_ADMIN_PASSWORD: ci_only_admin
     LOTSE_DEMO_PASSWORD: ci_only_demo
+console:
+  image:
+    repository: lotse-console
 objectStore:
   bucket: lotse-ci
 api:

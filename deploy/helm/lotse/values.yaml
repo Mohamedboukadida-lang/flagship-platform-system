@@ -50,6 +50,18 @@ worker:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
 
+# The web console (deploy/docker/console.Dockerfile), served at / by the ingress.
+console:
+  enabled: true
+  replicas: 1
+  image:
+    repository: ""   # required when enabled, e.g. <registry>/lotse-console
+    tag: ""          # empty: image.tag (both images are built from the same commit)
+  # nginx with static files: about 5 MiB resident (measured 2026-12-26).
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }
+
 # OpenAI-compatible embeddings endpoint for ingestion (ADR 0005). Empty: the in-cluster Ollama
 # when ollama.enabled, otherwise the application default (localhost), which has nothing in the
 # cluster, so ingest jobs fail and retry until an endpoint is set.
