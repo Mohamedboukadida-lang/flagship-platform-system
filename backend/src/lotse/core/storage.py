@@ -24,12 +24,14 @@ from lotse.settings import StorageSettings
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
+    from mypy_boto3_s3.type_defs import CORSRuleTypeDef
 
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _NOT_FOUND = {"404", "NoSuchKey", "NotFound"}
 
 PUT_URL_SECONDS = 600  # spec section 8: an upload URL is valid for 10 minutes
 GET_URL_SECONDS = 300
+_ORIGIN = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 
 
 class KeyOutsideTenant(ValueError):
@@ -77,6 +79,20 @@ def _sha256_b64(value: str) -> str:
     if len(raw) != 32:
         raise ValueError("sha256 must be 32 bytes")
     return value
+
+
+def upload_cors_rule(origin: str) -> "CORSRuleTypeDef":
+    """The browser's presigned PUT from the console, and nothing else: one origin, one method,
+    the two headers the signature fixes. The same rule is in Terraform for S3
+    (deploy/terraform/modules/storage)."""
+    if not _ORIGIN.fullmatch(origin):
+        raise ValueError("the CORS origin must be scheme://host[:port], with no path")
+    return {
+        "AllowedOrigins": [origin],
+        "AllowedMethods": ["PUT"],
+        "AllowedHeaders": ["content-type", "x-amz-checksum-sha256"],
+        "MaxAgeSeconds": 3000,
+    }
 
 
 def create_client(settings: StorageSettings) -> "S3Client":
@@ -177,15 +193,23 @@ class ObjectStore:
         checked = _check(tenant_id, key)
         await asyncio.to_thread(self._client.delete_object, Bucket=self.bucket, Key=checked)
 
-    async def ensure_bucket(self) -> None:
-        """Create the bucket if it is missing. Local development and tests only: in AWS the
-        bucket is created by Terraform and the workload has no permission to create one."""
+    async def ensure_bucket(self, *, cors_origin: str | None = None) -> None:
+        """Create the bucket if it is missing and, given the console's origin, let that origin
+        upload to it (replacing any earlier rule). Local development and tests only: in AWS
+        Terraform creates the bucket and its CORS rule, and the workload may do neither."""
+        rule = upload_cors_rule(cors_origin) if cors_origin is not None else None
         try:
             await asyncio.to_thread(self._client.head_bucket, Bucket=self.bucket)
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") not in _NOT_FOUND:
                 raise
             await asyncio.to_thread(self._client.create_bucket, Bucket=self.bucket)
+        if rule is not None:
+            await asyncio.to_thread(
+                self._client.put_bucket_cors,
+                Bucket=self.bucket,
+                CORSConfiguration={"CORSRules": [rule]},
+            )
 
 
 def main() -> None:
@@ -195,8 +219,9 @@ def main() -> None:
     parser.parse_args()
     settings = StorageSettings()
     store = ObjectStore(create_client(settings), settings.s3_bucket)
-    asyncio.run(store.ensure_bucket())
-    print(f"bucket {store.bucket} is ready")  # noqa: T201 - a CLI reports its result
+    asyncio.run(store.ensure_bucket(cors_origin=settings.console_url))
+    cors = f", uploads allowed from {settings.console_url}" if settings.console_url else ""
+    print(f"bucket {store.bucket} is ready{cors}")  # noqa: T201 - a CLI reports its result
 
 
 if __name__ == "__main__":

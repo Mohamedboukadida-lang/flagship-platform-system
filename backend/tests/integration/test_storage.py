@@ -118,3 +118,37 @@ async def test_get_reads_an_object_within_its_size_limit_only(
     assert await store.get(tenant, missing, max_bytes=len(BODY)) is None
     with pytest.raises(KeyOutsideTenant):
         await store.get(new_id(), key, max_bytes=len(BODY))
+
+
+async def preflight(
+    http: httpx.AsyncClient, settings: Settings, origin: str, method: str = "PUT"
+) -> int:
+    response = await http.options(
+        f"{settings.s3_endpoint_url}/{settings.s3_bucket}/tenants/{new_id()}/documents/x/v1",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": method,
+            "Access-Control-Request-Headers": "content-type,x-amz-checksum-sha256",
+        },
+    )
+    if response.status_code == 200:
+        assert response.headers["access-control-allow-origin"] == origin
+    return response.status_code
+
+
+async def test_ensure_bucket_lets_the_console_upload_and_nobody_else(
+    settings: Settings, http: httpx.AsyncClient
+) -> None:
+    store = ObjectStore(storage.create_client(settings), settings.s3_bucket)
+    try:
+        await store.ensure_bucket(cors_origin="http://console.test:5173")
+        assert await preflight(http, settings, "http://console.test:5173") == 200
+        assert await preflight(http, settings, "http://elsewhere.test") == 403
+        assert await preflight(http, settings, "http://console.test:5173", "DELETE") == 403
+
+        # Run again with another origin: the rule is replaced, not added to.
+        await store.ensure_bucket(cors_origin="https://demo.test")
+        assert await preflight(http, settings, "https://demo.test") == 200
+        assert await preflight(http, settings, "http://console.test:5173") == 403
+    finally:
+        storage.create_client(settings).delete_bucket_cors(Bucket=settings.s3_bucket)

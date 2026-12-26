@@ -96,3 +96,20 @@ def test_put_url_needs_a_positive_size(store: ObjectStore) -> None:
     key = object_key(TENANT, "documents", "d1")
     with pytest.raises(ValueError, match="content_length"):
         store.presign_put(TENANT, key, content_type="text/plain", content_length=0, sha256_b64=SHA)
+
+
+def test_the_upload_cors_rule_allows_the_signed_put_from_one_origin_only() -> None:
+    assert storage.upload_cors_rule("http://localhost:5173") == {
+        "AllowedOrigins": ["http://localhost:5173"],
+        "AllowedMethods": ["PUT"],
+        "AllowedHeaders": ["content-type", "x-amz-checksum-sha256"],
+        "MaxAgeSeconds": 3000,
+    }
+
+
+@pytest.mark.parametrize(
+    "origin", ["*", "http://localhost:5173/", "localhost:5173", "http://a.test/path", ""]
+)
+def test_the_upload_cors_rule_needs_a_plain_origin(origin: str) -> None:
+    with pytest.raises(ValueError, match="origin"):
+        storage.upload_cors_rule(origin)

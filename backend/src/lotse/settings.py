@@ -63,6 +63,9 @@ class StorageSettings(BaseSettings):
     # Set locally; unset in AWS, where the SDK uses the workload's role.
     s3_access_key_id: str | None = None
     s3_secret_access_key: SecretStr | None = None
+    # The console's origin, e.g. http://localhost:5173. Set locally: `ensure-bucket` lets it
+    # upload. Unset in AWS, where Terraform sets the bucket's CORS rule.
+    console_url: str | None = None
 
 
 _PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9]*$")
