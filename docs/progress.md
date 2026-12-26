@@ -9,7 +9,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
-| M3 Console v1 | 18 Jan to 31 Jan | In progress, started early: slices 1 to 5 of 7 done (list in `docs/pending.md`) | End-to-end test: log in, upload, ask, click a citation |
+| M3 Console v1 | 18 Jan to 31 Jan | In progress, started early: slices 1 to 6 of 7 done (list in `docs/pending.md`) | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
@@ -19,6 +19,23 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-26 · M3 slice 6 (serving the console)
+
+- `deploy/docker/console.Dockerfile`: `vite build` on Node 22.24, served by unprivileged nginx 1.30.6 (uid 101, port 8080); both base images pinned by digest, and the build context limited to the console's sources (`console.Dockerfile.dockerignore`).
+- nginx (`deploy/docker/console/`): any path that is not a file gets `index.html` (deep links, reloads), never cached; `/assets/` files are cached for a year as immutable, and a missing one is a 404. Every response carries a CSP (`default-src 'none'`, scripts and styles from this origin, `connect-src` this origin plus `LOTSE_CONNECT_SRC`, `frame-ancestors 'none'`, Trusted Types), nosniff, `Referrer-Policy: no-referrer`, `X-Frame-Options`, COOP, CORP, a Permissions-Policy and HSTS. A start script refuses a `LOTSE_CONNECT_SRC` that is not a list of origins.
+- Chart: a console Deployment (read-only root, emptyDirs for the generated config and `/tmp`, probes on `/`) and Service; the ingress sends `/` to it. `console.image.tag` defaults to `image.tag`; the CSP's upload origin is derived from `objectStore` (the bucket's AWS address, or the endpoint's origin) and refused at render if it is not an origin.
+- Delivery: an ECR repository `lotse-console`; the deploy workflow builds and pushes both images per commit; the release sets the console image. The smoke test fails if a deep link does not return the console with its CSP, so the release rolls back.
+- CI: a job builds the console image and runs `deploy/docker/console-check.sh`; the infrastructure job validates the rendered chart with kubeconform 0.8.0 (installed with `go install`, checked against the Go checksum database).
+- Verified:
+  - `deploy/docker/console-check.sh` on the built image: runs as uid 101; with a read-only root, a deep link returns `index.html` with `no-cache`, the hashed script is JavaScript with `public, max-age=31536000, immutable`, a missing asset is 404, the security headers are on all three, nginx shows no version, and a CSP-changing `LOTSE_CONNECT_SRC` stops the container with a reason. Five broken builds (no fallback, short caching, headers without `always`, no origin check, the variable not filled in) each fail it. Without a writable `/etc/nginx/conf.d` the container exits instead of serving nginx's stock page.
+  - `helm lint`; kubeconform: 23 resources valid (the console Deployment and Service included). Rendered by hand: the tag default and an explicit tag, the bucket's origin and an endpoint's origin, a refused endpoint, a missing repository, and the console disabled (no objects, no `/` route).
+  - Terraform: fmt, validate, `terraform test` 6 runs, one new assertion that the release sets both images; it fails with the console line removed.
+  - By hand, in headless Chromium: the image behind a stand-in ingress (nginx on `localhost:5173`: `/api` to the API with `LOTSE_API_PREFIX=/api`, `/auth` to Keycloak, `/` to the console container with a read-only root), with the stub model server of slice 5. Log in as `alice`, create a collection, upload a Markdown file straight to the object store (Ready), reload the deep link (index.html, sign in again, back on the collection), ask in chat, get the cited answer, open the source. No CSP or Trusted Types violation and no console error. With `LOTSE_CONNECT_SRC` empty the upload was blocked as a `connect-src` violation, so the listener works and the setting matters.
+  - `deploy/smoke.sh http://localhost:5173` through the stand-in: passes with and without a login; with the console stopped it fails on the console check.
+  - `make check` 436, `make console-check` 107 and the build, gitleaks: no leaks. `make test-int` not run again: no backend change.
+  - Not checked: a real cluster (see `docs/pending.md`).
+- Next: slice 7 (end-to-end tests in CI).
 
 ### 2026-12-26 · M3 slice 5 (chat page)
 

@@ -2,6 +2,16 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-26 · M3 slice 6
+
+**The image check hung instead of failing.** It started the image with a CSP-changing `LOTSE_CONNECT_SRC` and waited for the container to exit. When a broken build accepted the value, nginx started and kept running, and the check waited for ever. Found by the broken build meant to catch exactly that. Fix: start the container detached and require it to have exited with status 1 within 10 s.
+
+**A read-only root would have served nginx's stock page.** The base image fills its templates into `/etc/nginx/conf.d` and skips that step when the directory is not writable, leaving the stock `default.conf` on port 8080. The image now deletes the stock server and pages, so without the writable volume the container fails to start (checked).
+
+**The image build could not reach npm here.** This sandbox's proxy re-signs TLS; the build used a scratch copy of the Dockerfile with the proxy's certificate (`NODE_EXTRA_CA_CERTS`), as for the API image. The committed Dockerfile needs nothing of the kind on GitHub's runners.
+
+**A by-hand script skipped the login form.** Playwright's `isVisible` does not wait (its timeout is ignored), so right after "Sign in" the form was not there yet. Fix in the script: wait for either the form or the signed-in page.
+
 ## 2026-12-26 · M3 slice 5
 
 **History could not place citations per sentence.** Citations index sentences, but a stored answer keeps only the joined text, and sentences contain spaces, so the console cannot split it back. Found while planning the page, not by a test. Fix: the turn records where each sentence ends (`meta.sentence_ends`) and `MessageOut.sentences` returns them; older answers fall back to one block.

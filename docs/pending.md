@@ -194,8 +194,17 @@ Draft slice list (2026-12-26). Confirm or reorder; each slice ends with its chec
 | ~~3~~ | ~~Auth and API client: `AuthProvider` (oidc-client-ts, code flow with PKCE, tokens in memory only, silent refresh with the rotating refresh token), tenant picker from `GET /v1/tenants`, fetch wrapper (bearer, `X-Tenant`, one refresh on `401` then login, problem details as errors), `RequirePermission`, app shell and routes~~ | Done 2026-12-26 (see `docs/progress.md`) |
 | ~~4~~ | ~~Documents page: collections (list, create), upload (SHA-256 in the browser, register, `PUT` with the signed headers, complete), document table with status badges that poll while anything is processing. Bucket CORS for the browser's `PUT`: RustFS in `ensure-bucket`, S3 in Terraform (the public origin only)~~ | Done 2026-12-26 (see `docs/progress.md`). Not shown: a document reaching `ready` through the console (no model here) |
 | ~~5~~ | ~~Chat page: thread list, messages with citation markers per sentence, composer, the stream hook (`Idempotency-Key` per send, `Last-Event-ID` on reconnect, a new key after `stream_lost`), stage labels while the answer is generated (ADR 0014: no text until it is validated), citation popover that loads the passage, feedback buttons, one sanitising Markdown component~~ | Done 2026-12-26 (see `docs/progress.md`). Also an API change: `MessageOut.sentences` |
-| 6 | Serving: `console.Dockerfile` (static build on unprivileged nginx, SPA fallback, CSP and security headers), console Deployment and Service in the chart, ingress `/` to the console, the deploy workflow builds and pushes the image | `helm lint` and render; kubeconform; the image serves `index.html` for a deep link and the assets with long caching |
+| ~~6~~ | ~~Serving: `console.Dockerfile` (static build on unprivileged nginx, SPA fallback, CSP and security headers), console Deployment and Service in the chart, ingress `/` to the console, the deploy workflow builds and pushes the image~~ | Done 2026-12-26 (see `docs/progress.md`). Not deployed: the infrastructure is still unapplied |
 | 7 | End to end: Playwright against the local stack (compose, API, worker, console), with a stub OpenAI-compatible model server in the tests (deterministic embeddings, an answer that cites its first source), so CI needs no model. axe on the chat and documents pages. A CI job runs it | The exit gate: log in, upload, ask, click a citation, in CI. Once by hand against real Ollama, written down |
+
+Notes from slice 6:
+
+- The CSP allows requests to this origin and to the object store only (`LOTSE_CONNECT_SRC`, which the chart derives from `objectStore`). A console feature that calls another origin must add it there, or the browser blocks the request.
+- Trusted Types are enforced (`require-trusted-types-for 'script'`, no policy allowed). Nothing in the console or its libraries assigns HTML today; a library that does would break at run time in browsers that enforce them (Chromium), not in tests (jsdom does not).
+- With `objectStore.endpointUrl` set, the CSP names that endpoint's origin. An in-cluster S3-compatible server at an internal name would be named, but a browser could not reach it anyway; uploads need a public endpoint.
+- Source maps are served (`build.sourcemap: true`). The source is public, so this hides nothing; say if they should stay out of the image.
+- Not checked: the image and chart in a real cluster (Traefik's routing order, the probes, the read-only volumes under k3s). The first deploy checks them, and the smoke test now fails without the console.
+- kubeconform validates against Kubernetes 1.34 schemas. k3s's stable channel moves; raise the version when the node's is newer.
 
 Notes from slice 5:
 

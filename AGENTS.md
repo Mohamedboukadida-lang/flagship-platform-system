@@ -33,6 +33,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Run the job worker | `make worker` (SIGTERM or Ctrl+C lets running jobs finish) |
 | Smoke test, local | `API_URL=http://localhost:8000 AUTH_URL=http://localhost:8080/auth SMOKE_PASSWORD=demo_dev deploy/smoke.sh` |
 | Chart | `helm lint deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml` |
+| Console image (needs Docker) | `docker build -f deploy/docker/console.Dockerfile -t lotse-console:ci .`, then `deploy/docker/console-check.sh lotse-console:ci` |
 | Console: install (Node 22) | `make console-setup` |
 | Run the console (needs `make up` and `make run`) | `cd console && npm run dev`, then `http://localhost:5173` |
 | Console: OpenAPI document and types match the API, then type check, lint, tests, build | `make console-check` |
@@ -41,7 +42,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | RAG baseline (needs `make up` and Ollama with the models in `evals/README.md`; hours without the cache) | `LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag` |
 | Check the faithfulness judge against hand labels (before changing its prompt or model) | `uv run python -m lotse.evals.judge_check` |
 
-CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, gitleaks and `make audit`, an image build, and the Terraform and Helm checks. A change is acceptable only when these pass.
+CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, gitleaks and `make audit`, the API and console image builds with their checks, and the Terraform and Helm checks (kubeconform included). A change is acceptable only when these pass.
 
 Package manager: **uv** only. Python 3.12. Exact versions are in `uv.lock`; change dependencies with `uv add` or `uv lock`, never by editing the lock.
 
@@ -62,6 +63,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - The console keeps tokens in memory only: `oidcSettings` sets an in-memory user store, because oidc-client-ts defaults to `sessionStorage`. `src/auth/storage.test.tsx` fails if a token reaches web storage.
 - The console calls the API only through `src/api/client.ts` (bearer, `X-Tenant`, one refresh on `401`). The client is rebuilt per tenant; get it with `useApi()`.
 - Model output is rendered only through `console/src/components/Markdown.tsx`, which builds React elements (ADR 0016). ESLint fails on `dangerouslySetInnerHTML` and `innerHTML` assignments; never work around it.
+- The console's CSP (`deploy/docker/console/headers.inc.template`) allows requests to its own origin and the object store only, and enforces Trusted Types. A feature that calls another origin adds it there; never loosen `script-src` or drop Trusted Types.
 - `console/openapi.json` and `console/src/api/schema.d.ts` are generated (`make console-types`). Never edit them by hand; CI fails when either differs from the API.
 - Never edit a prompt file in `prompts/` once it is on `main`: add `vN+1.md`. The highest version is live, and the hash in old ledger rows and baselines must keep meaning the text it was made from. A module that starts using a prompt adds its name to `REQUIRED` in `llm/prompts.py`.
 - `ruff format` reformats Python blocks in Markdown; `docs/` is excluded for that reason.
