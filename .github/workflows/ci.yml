@@ -83,6 +83,32 @@ jobs:
       # Fails when console/openapi.json or the generated types no longer match the API.
       - run: make console-check
 
+  e2e:
+    name: End to end (console image, API, worker, model stub)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: make setup
+      - run: make console-setup
+      - run: make up   # Postgres, Redis, the object store and Keycloak from compose.yaml
+      - run: docker build -f deploy/docker/console.Dockerfile -t lotse-console:ci .
+      - run: npx playwright install --with-deps chromium
+        working-directory: console
+      - run: make e2e
+      # The logs carry ids and counts, never content (AGENTS.md).
+      - name: Logs of the API, worker and model stub
+        if: failure()
+        run: tail -n 60 console/e2e/logs/*.log
+
   security:
     name: Secret scan and dependency audit
     runs-on: ubuntu-24.04
