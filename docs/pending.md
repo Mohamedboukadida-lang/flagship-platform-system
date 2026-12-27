@@ -195,7 +195,16 @@ Draft slice list (2026-12-26). Confirm or reorder; each slice ends with its chec
 | ~~4~~ | ~~Documents page: collections (list, create), upload (SHA-256 in the browser, register, `PUT` with the signed headers, complete), document table with status badges that poll while anything is processing. Bucket CORS for the browser's `PUT`: RustFS in `ensure-bucket`, S3 in Terraform (the public origin only)~~ | Done 2026-12-26 (see `docs/progress.md`). Not shown: a document reaching `ready` through the console (no model here) |
 | ~~5~~ | ~~Chat page: thread list, messages with citation markers per sentence, composer, the stream hook (`Idempotency-Key` per send, `Last-Event-ID` on reconnect, a new key after `stream_lost`), stage labels while the answer is generated (ADR 0014: no text until it is validated), citation popover that loads the passage, feedback buttons, one sanitising Markdown component~~ | Done 2026-12-26 (see `docs/progress.md`). Also an API change: `MessageOut.sentences` |
 | ~~6~~ | ~~Serving: `console.Dockerfile` (static build on unprivileged nginx, SPA fallback, CSP and security headers), console Deployment and Service in the chart, ingress `/` to the console, the deploy workflow builds and pushes the image~~ | Done 2026-12-26 (see `docs/progress.md`). Not deployed: the infrastructure is still unapplied |
-| 7 | End to end: Playwright against the local stack (compose, API, worker, console), with a stub OpenAI-compatible model server in the tests (deterministic embeddings, an answer that cites its first source), so CI needs no model. axe on the chat and documents pages. A CI job runs it | The exit gate: log in, upload, ask, click a citation, in CI. Once by hand against real Ollama, written down |
+| ~~7~~ | ~~End to end: Playwright against the local stack (compose, API, worker, console), with a stub OpenAI-compatible model server in the tests (deterministic embeddings, an answer that cites its first source), so CI needs no model. axe on the chat and documents pages. A CI job runs it~~ | Done 2026-12-27 (see `docs/progress.md`): in CI with the stub, and once by hand with real Ollama |
+
+Notes from slice 7:
+
+- One journey so far (log in, upload, ask, open a citation). The spec's other journeys (an SQL question, a run with approval, a budget change) come with M5 to M7. The spec runs end-to-end tests on pull requests that touch the console and nightly; here the job runs on every push, since it takes about two minutes.
+- axe checks three states: the documents page with a ready document, the chat with the passage open, and after it closes. Not checked: the sign-in page, the tenant picker, error and empty states, a narrow viewport, Keycloak's own login page.
+- The runner is Linux only: the stand-in ingress uses the host network. It needs the ports 5173, 8000, 11500 and 18080, so the Vite dev server and `make run` must be stopped.
+- CI keeps no traces or screenshots of a failure, only the service logs. Upload Playwright's report as an artifact if a failure is ever hard to read.
+- Playwright installs its own Chromium in CI. Elsewhere `E2E_CHROMIUM` can point at a browser already on the machine.
+- The real-model run used Hugging Face GGUF builds of the same models, not Ollama's own registry (not reachable from the build machine). Same weights and quantisation as Ollama's defaults, as far as their model cards say; not compared byte for byte.
 
 Notes from slice 6:
 

@@ -33,6 +33,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Run the job worker | `make worker` (SIGTERM or Ctrl+C lets running jobs finish) |
 | Smoke test, local | `API_URL=http://localhost:8000 AUTH_URL=http://localhost:8080/auth SMOKE_PASSWORD=demo_dev deploy/smoke.sh` |
 | Chart | `helm lint deploy/helm/lotse -f deploy/helm/lotse/ci-values.yaml` |
+| End-to-end tests (needs `make up`, `make console-setup` and the console image; Linux) | `make e2e`; one test: `console/e2e/run.sh -g name`; against real Ollama: `E2E_MODELS=ollama console/e2e/run.sh` |
 | Console image (needs Docker) | `docker build -f deploy/docker/console.Dockerfile -t lotse-console:ci .`, then `deploy/docker/console-check.sh lotse-console:ci` |
 | Console: install (Node 22) | `make console-setup` |
 | Run the console (needs `make up` and `make run`) | `cd console && npm run dev`, then `http://localhost:5173` |
@@ -42,7 +43,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | RAG baseline (needs `make up` and Ollama with the models in `evals/README.md`; hours without the cache) | `LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag` |
 | Check the faithfulness judge against hand labels (before changing its prompt or model) | `uv run python -m lotse.evals.judge_check` |
 
-CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, gitleaks and `make audit`, the API and console image builds with their checks, and the Terraform and Helm checks (kubeconform included). A change is acceptable only when these pass.
+CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, `make e2e`, gitleaks and `make audit`, the API and console image builds with their checks, and the Terraform and Helm checks (kubeconform included). A change is acceptable only when these pass.
 
 Package manager: **uv** only. Python 3.12. Exact versions are in `uv.lock`; change dependencies with `uv add` or `uv lock`, never by editing the lock.
 
@@ -53,6 +54,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 ## Hazards
 
 - The tests drop and recreate a database named `lotse_test` on the Postgres at `127.0.0.1:5432`. They never touch `lotse`.
+- `make e2e` drops and recreates `lotse_e2e` on the same server, and binds the ports 5173, 8000, 11500 and 18080 (stop the Vite dev server and `make run` first).
 - `python -m lotse.evals.rag` drops and recreates `lotse_eval` on the same server, and refuses the app's own database name.
 - `docker compose down -v` deletes the local database.
 - Migrations and the seed connect as the Postgres superuser, which bypasses row-level security. Never use that connection in a request path.
@@ -99,7 +101,7 @@ Object store: S3 in AWS, RustFS locally and in CI (boto3, only in `core/storage.
 
 Ollama serves every model tier (ADR 0009). On the demo it runs in the chart (`templates/ollama.yaml`, ADR 0015). It is not in `compose.yaml`: locally it runs by hand for evaluations (`evals/README.md`).
 
-Console (`console/`): React 19, Vite 8, TypeScript 5.9 (strict), React Router 8, TanStack Query, oidc-client-ts, openapi-fetch over types from openapi-typescript; ESLint with typescript-eslint, Vitest with Testing Library and MSW.
+Console (`console/`): React 19, Vite 8, TypeScript 5.9 (strict), React Router 8, TanStack Query, oidc-client-ts, openapi-fetch over types from openapi-typescript; ESLint with typescript-eslint, Vitest with Testing Library and MSW; Playwright with axe-core for the end-to-end tests (`console/e2e/`).
 
 Planned by the spec, not installed yet: LangGraph.
 

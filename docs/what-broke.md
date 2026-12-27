@@ -2,6 +2,14 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-27 · M3 slice 7
+
+**A readiness check swallowed its own failure.** The first draft of `e2e/run.sh` waited for the model stub with `wait_for ... || true`, against a GET the stub does not answer, so the wait could never fail and never succeed. Caught on reading it back. Fix: wait for the stub's port to open, and fail if it does not.
+
+**Vitest would have collected the Playwright tests.** Its default pattern matches `*.spec.ts`, so `e2e/exit-gate.spec.ts` would have run in jsdom without a browser. Fix: Vitest looks in `src/` only.
+
+**Playwright's pinned version and the browser here differ.** `@playwright/test` 1.66 expects its own Chromium build, and this machine has the one for 1.63. Fix: `E2E_CHROMIUM` points the tests at an existing browser; CI installs the matching one.
+
 ## 2026-12-26 · M3 slice 6
 
 **The image check hung instead of failing.** It started the image with a CSP-changing `LOTSE_CONNECT_SRC` and waited for the container to exit. When a broken build accepted the value, nginx started and kept running, and the check waited for ever. Found by the broken build meant to catch exactly that. Fix: start the container detached and require it to have exited with status 1 within 10 s.

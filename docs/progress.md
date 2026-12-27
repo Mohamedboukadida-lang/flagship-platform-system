@@ -9,7 +9,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M0 Walking skeleton | 16 Nov to 29 Nov 2026 | Code complete, verified locally; not deployed | A logged-in request returns the caller's tenant on the public URL; isolation suite runs in CI |
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
-| M3 Console v1 | 18 Jan to 31 Jan | In progress, started early: slices 1 to 6 of 7 done (list in `docs/pending.md`) | End-to-end test: log in, upload, ask, click a citation |
+| M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
@@ -19,6 +19,19 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-27 · M3 slice 7 (end to end) · M3 complete
+
+- `backend/tests/stub_models.py`: an OpenAI-compatible stand-in for the models, so the end-to-end tests need none. Embeddings are the fake embedder's hashed-word vectors (768 dimensions); an answer is the first sentence of the first source, cited to it; a rewrite returns the question. A unit test runs it against the real client, the answer prompt builder and the answer parser.
+- `console/e2e/run.sh` (`make e2e`): the stack as the cluster serves it. The console image behind a stand-in ingress on `localhost:5173` (`/api` to the API under `LOTSE_API_PREFIX=/api`, `/auth` to Keycloak, the rest to the console with a read-only root), the API and worker on a database of their own (`lotse_e2e`, dropped and rebuilt, migrated and seeded each run), and the stub. `E2E_MODELS=ollama` uses the Ollama at `localhost:11434` instead.
+- `console/e2e/exit-gate.spec.ts` (Playwright 1.66, axe-core 4.14): `alice` signs in, creates a collection, uploads a synthetic Markdown file and waits for "Ready", asks in a new chat, gets an answer with a source marker, opens the cited passage (focus moves to it, Escape returns focus to the marker). axe (WCAG 2.0, 2.1 A and AA, 2.2 AA) runs on the documents page, the chat with the passage open, and the chat after it closes. The test fails on any console error, CSP or Trusted Types violation included.
+- CI: a job builds the console image, starts compose, installs Chromium and runs `make e2e`; it prints the service logs (ids and counts only) on failure.
+- Verified:
+  - Locally and in CI: the test passes (6 s for the test, 122 s for the CI job). CI: all 8 checks green on the branch.
+  - The test can fail: with the object store missing from the CSP it fails at the upload. An axe probe on the same page and CSP found no violation and 18 passing rules, then a `label` violation after an unlabelled field was added, so axe runs and reports under the console's CSP.
+  - `make check` (the stub's 3 tests included), `make console-check` 107 tests and the build (Vitest now looks in `src/` only, so it does not pick up `e2e/`), the e2e files type-checked (`tsconfig.e2e.json`) and linted.
+  - By hand against real models (the exit gate's second half): Ollama 0.40.25 on this 4-CPU machine, with `nomic-embed-text` (v1.5, F16), `qwen2.5:7b` and `qwen2.5:3b` (Q4_K_M) pulled from Hugging Face GGUF builds and copied to those names, `OLLAMA_CONTEXT_LENGTH=8192`, the reranker's model directory set. `E2E_MODELS=ollama console/e2e/run.sh` passed in 19 s. The 7B answered "Meal receipts must be submitted within 14 days of the trip." with one citation (367 input tokens, 38 output, 14.3 s including loading the model); the turn kept 1 of 1 sentences from 2 sources. Ollama logged two embedding calls and one chat completion. The logs do not show whether the reranker ran.
+- Next: M4 (quality gate and forensics): write its slice list.
 
 ### 2026-12-26 · M3 slice 6 (serving the console)
 
