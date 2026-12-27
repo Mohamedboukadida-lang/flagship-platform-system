@@ -2,6 +2,16 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-27 · M4 slice 1
+
+**Tests passed alone and failed together.** Once a real tracer provider is set, the FastAPI instrumentation also opens spans for plain test apps, so a problem body or a ledger row gets a trace id or not depending on which test ran first. Fix: `conftest.py` sets one provider with an in-memory exporter before any test, and the tests assert the exact trace id.
+
+**An import cycle.** `core/errors.py` imports `core/tracing.py` for the trace id in problem bodies, so the span helper, which needs `AppError`, could not live in `core/tracing.py`. Fix: the helpers are in `core/spans.py`.
+
+**Ruff S608 on the migration.** Building the two `claim_job` definitions from one f-string template reads as SQL built from strings. Fix: both definitions written out in full, no interpolation.
+
+**The trace flags are `03`, not `01`.** The SDK sets the W3C "random trace id" flag as well as "sampled". The `jobs.traceparent` check accepts any two hex digits, and the test takes the flags from the span.
+
 ## 2026-12-27 · M3 slice 7
 
 **A readiness check swallowed its own failure.** The first draft of `e2e/run.sh` waited for the model stub with `wait_for ... || true`, against a GET the stub does not answer, so the wait could never fail and never succeed. Caught on reading it back. Fix: wait for the stub's port to open, and fail if it does not.

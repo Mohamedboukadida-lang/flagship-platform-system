@@ -10,7 +10,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
-| M4 Quality gate and forensics | 1 Feb to 14 Feb | Not started | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
+| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slice 1 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
@@ -19,6 +19,20 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-27 · M4 slice 1 (spans)
+
+- `core/tracing.py` holds every span attribute name (the GenAI ones of spec section 13 and ours under `app.*`) and sets up one tracer provider per process, for the API (`lotse-api`) and now the worker (`lotse-worker`). `core/spans.py` has `span()`: an AppError leaving it sets `app.failure.code` to its code, any other exception the error status with its type name only, never a message.
+- Spans: `chat.turn` (outcome, or the failure code), `rag.rewrite` (fallback), `rag.retrieve` (mode, hits), `llm.embed` (model, texts), `rag.rerank` (candidates, sources, top score, fallback), `rag.answer` (kept, dropped, abstained, repaired), `rag.citations` (sentences, kept, dropped), `llm.complete` (purpose, tier, prompt hash, provider, model, tokens, cost; an event per target skipped or failed; `provider_error` when it fails), `job.run` (kind, attempt, outcome), `ingest.document`, `ingest.parse` and `ingest.embed` (counts). The request span gets the tenant id once the caller is known.
+- Migration 0009 (expand only): `jobs.traceparent`, written by `enqueue` from the current span; `claim_job` returns it, and the worker runs the job in a span continuing that trace. An upload and its ingestion are one trace.
+- Tests: one in-memory exporter for the whole run (`conftest.py`), so spans are recorded the same way whatever test ran first. Three tests that assumed "no trace id outside a request" now check the exact trace id: a model call has its own span, and FastAPI opens a server span per request.
+- Verified:
+  - `make check` 453 passed; `make test-int` 288 passed, 7 skipped. New: 7 unit tests for the span helpers, 3 for the model-call span, and integration tests for the turn's span tree, a failed turn (`model_output_invalid` on `rag.answer` and `chat.turn`), the ingest steps, the job span (continues its enqueuer's trace, starts its own without one, records a failure by outcome and type), and the upload's job carrying the completing request's trace.
+  - Canary words in the question, the answer and the document appear in no span (names, attributes, events, status). The check can fail: with the question added to the turn span as a probe, the test failed on it. Probe removed.
+  - Migration 0009 upgraded, downgraded to 0008 and upgraded again on a throwaway database: `claim_job` returns the new column, only `lotse_platform` may run it.
+  - `make e2e` passed (6 s); the ingest job in `lotse_e2e` stored a well-formed `traceparent`.
+- Found: the FastAPI instrumentation's request spans hold the URL with its query string, the user agent and the client address (since M0). Spans are not stored or exported anywhere yet; slice 2's store keeps an allowlist (`docs/pending.md`).
+- Next: slice 2 (trace store).
 
 ### 2026-12-27 · M3 slice 7 (end to end) · M3 complete
 
