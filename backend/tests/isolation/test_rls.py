@@ -187,6 +187,7 @@ async def assert_tenant_tables_protected(admin: asyncpg.Connection) -> None:
         "messages",
         "citations",
         "llm_calls",
+        "spans",
     }
     for table in tables:
         name = table["relname"]
