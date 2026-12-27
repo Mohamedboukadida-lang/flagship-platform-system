@@ -10,7 +10,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
-| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 to 3 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
+| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 to 4 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
@@ -19,6 +19,19 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-27 · M4 slice 4 (traces API)
+
+- `GET /v1/traces`: the tenant's traces by root span, newest first, each with its name, duration, span count, status, model-call purposes, tokens, cost and the failures found by slice 3's detectors (with the first one). Filters: `purpose`, `failure` (a `FailureCode`), `since` and `until`; keyset cursor on the root's start time and trace id.
+- `GET /v1/traces/{trace_id}`: the same summary plus every span (at most 2,000, with `truncated`): parent, offset from the trace's start, duration, status, failure code, tokens, cost, stored attributes and events, and the failures marked on it.
+- The detectors get the thumbs-downs from a new chat service function (`traces_rated_down`) and the abstention threshold in force now.
+- New permission `traces:read`, admins only. The traces routes are not traced themselves.
+- `console/openapi.json` and `console/src/api/schema.d.ts` regenerated.
+- Verified:
+  - `make check` 475 passed; `make test-int` 322 passed, 7 skipped; `make console-check` 107 passed and built; `make e2e` passed; gitleaks clean.
+  - 14 new API tests: the list and one trace field by field, pages without gaps or repeats when start times tie, a malformed cursor (400) and trace id (422), each filter, a failure search that runs out of budget and goes on from its cursor, a "Not helpful" as `WRONG_ANSWER`, today's threshold marking an old trace, another tenant's trace 404 and not listed, a member 403 on both endpoints, a truncated trace, and a trace stored by the writer read back with no new trace from the reading.
+  - With `/v1/traces` traced again, the last test failed. With the permission check removed from `get_trace`, a member still got 403, from the chat service's own check (see `docs/pending.md`). Both restored.
+- Next: slice 5 (promote to test case).
 
 ### 2026-12-27 · M4 slice 3 (failure detectors)
 
