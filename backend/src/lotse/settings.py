@@ -194,6 +194,18 @@ def get_settings() -> Settings:
     return Settings()
 
 
+class RetentionSettings(BaseSettings):
+    """What the daily retention job needs (`python -m lotse.core.traces prune`)."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="LOTSE_", env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
+
+    platform_database_url: str
+    # Spans older than this are deleted (spec section 13: 7 days).
+    trace_retention_days: int = Field(default=7, ge=1, le=90)
+
+
 class MigrationSettings(BaseSettings):
     """What migrations and the seed need: the admin URL and nothing else."""
 

@@ -5,10 +5,11 @@ import logging
 from collections.abc import Coroutine
 from typing import Any
 
+from opentelemetry import trace
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from lotse.core import db, storage
+from lotse.core import db, storage, traces
 from lotse.core.auth import TokenVerifier
 from lotse.core.events import EventStreams
 from lotse.core.idempotency import Idempotency
@@ -37,12 +38,15 @@ class Resources:
     idempotency: Idempotency
     gateway: Gateway
     embeddings: Embeddings
+    trace_writer: traces.TraceWriter
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._clients: list[OpenAICompatibleClient] = []
         self._local_reranker: LocalReranker | None = None  # closed on stop
         self._tasks: set[asyncio.Task[None]] = set()
+        self._writer_stop = asyncio.Event()
+        self._writer: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         settings = self.settings
@@ -92,6 +96,10 @@ class Resources:
             query_prefix=settings.embed_query_prefix,
             batch_size=settings.embed_batch_size,
         )
+        # Last: if anything above fails, stop() is not called, and no task is left running.
+        traces.SPAN_BUFFER.install(trace.get_tracer_provider())
+        self.trace_writer = traces.TraceWriter(self.session_factory)
+        self._writer = asyncio.create_task(self.trace_writer.run(self._writer_stop))
 
     def spawn(self, work: Coroutine[Any, Any, None]) -> None:
         """Runs work that outlives its request, such as a chat turn (ADR 0011). Shutdown
@@ -112,6 +120,10 @@ class Resources:
     async def stop(self) -> None:
         # First: running work still needs the clients closed below.
         await self._drain()
+        # Then the spans of that work, while the database is still open.
+        if self._writer is not None:
+            self._writer_stop.set()
+            await self._writer
         for client in self._clients:
             await client.aclose()
         if self._local_reranker is not None:

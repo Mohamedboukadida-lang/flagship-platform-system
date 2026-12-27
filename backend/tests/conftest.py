@@ -28,7 +28,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from lotse.core import db
+from lotse.core import db, traces
 from lotse.core.ids import new_id
 from lotse.main import create_app
 from lotse.settings import Settings
@@ -56,12 +56,15 @@ SPANS = InMemorySpanExporter()
 _provider = TracerProvider()
 _provider.add_span_processor(SimpleSpanProcessor(SPANS))
 trace.set_tracer_provider(_provider)
+traces.SPAN_BUFFER.install(_provider)
 
 
 @pytest.fixture(autouse=True)
 def exported_spans() -> InMemorySpanExporter:
-    """The spans finished during this test, and only those."""
+    """The spans finished during this test, and only those. The trace store's buffer starts
+    empty too."""
     SPANS.clear()
+    traces.SPAN_BUFFER.clear()
     return SPANS
 
 

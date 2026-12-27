@@ -6,9 +6,18 @@ Development status and have been renamed before (spec section 13). Spans are mad
 """
 
 from fastapi import FastAPI
-from opentelemetry import trace
+from opentelemetry import context as context_api
+from opentelemetry import propagate, trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.propagators.textmap import (
+    CarrierT,
+    Getter,
+    Setter,
+    TextMapPropagator,
+    default_getter,
+    default_setter,
+)
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -77,10 +86,41 @@ def configure(settings: Settings, service: str) -> TracerProvider:
     return provider
 
 
+class IgnoreIncoming(TextMapPropagator):
+    """Reads no trace context from requests and writes none into them."""
+
+    def extract(
+        self,
+        carrier: CarrierT,
+        context: context_api.Context | None = None,
+        getter: Getter[CarrierT] = default_getter,
+    ) -> context_api.Context:
+        return context if context is not None else context_api.get_current()
+
+    def inject(
+        self,
+        carrier: CarrierT,
+        context: context_api.Context | None = None,
+        setter: Setter[CarrierT] = default_setter,
+    ) -> None:
+        return None
+
+    @property
+    def fields(self) -> set[str]:
+        return set()
+
+
 def instrument(app: FastAPI, settings: Settings) -> TracerProvider:
+    """Server spans for the app's requests. Incoming trace context is ignored: the API is
+    the edge, and a client could otherwise put its requests into any trace it names. The
+    ASGI send and receive spans are left out: a streamed answer would make one per event."""
     provider = configure(settings, "lotse-api")
+    propagate.set_global_textmap(IgnoreIncoming())
     FastAPIInstrumentor.instrument_app(
-        app, tracer_provider=provider, excluded_urls="healthz,readyz"
+        app,
+        tracer_provider=provider,
+        excluded_urls="healthz,readyz",
+        exclude_spans=["receive", "send"],
     )
     return provider
 

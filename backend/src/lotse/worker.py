@@ -28,7 +28,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lotse.core import db, spans, storage, tracing
+from lotse.core import db, spans, storage, traces, tracing
 from lotse.core.jobs import LEASE, HandlerSpec, Job, JobContext, JobQueue
 from lotse.llm.embeddings import open_embeddings
 from lotse.modules.ingestion import pipeline as ingestion
@@ -186,7 +186,8 @@ async def serve(settings: Settings, handlers: Mapping[str, HandlerSpec] | None =
         async with handlers_for(settings) as built:
             await serve(settings, built)
         return
-    tracing.configure(settings, "lotse-worker")
+    provider = tracing.configure(settings, "lotse-worker")
+    traces.SPAN_BUFFER.install(provider)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     signals = (signal.SIGTERM, signal.SIGINT)
@@ -194,15 +195,20 @@ async def serve(settings: Settings, handlers: Mapping[str, HandlerSpec] | None =
         loop.add_signal_handler(sig, stop.set)
     engine = db.create_engine(settings.database_url)
     platform = await db.PlatformDB.connect(settings.platform_database_url)
+    sessions = db.create_session_factory(engine)
+    writer_stop = asyncio.Event()
+    writer = asyncio.create_task(traces.TraceWriter(sessions).run(writer_stop))
     try:
         worker = Worker(
             JobQueue(platform, worker_id()),
-            db.create_session_factory(engine),
+            sessions,
             handlers,
             concurrency=settings.worker_concurrency,
         )
         await worker.run(stop)
     finally:
+        writer_stop.set()
+        await writer  # the last jobs' spans, before the database closes
         for sig in signals:
             loop.remove_signal_handler(sig)
         await platform.close()

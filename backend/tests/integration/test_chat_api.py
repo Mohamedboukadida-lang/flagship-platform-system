@@ -678,9 +678,8 @@ async def test_a_turn_is_one_trace_without_content(
     }
     found = parents(done)
     assert {name: found.get(name) for name in ours} == ours
-    # The rest is the instrumentation's own: the request and its ASGI send and receive.
-    others = [s for s in done if s.name not in ours and s is not request]
-    assert all(s.parent and s.parent.span_id == request.context.span_id for s in others)
+    # Nothing else: the instrumentation's ASGI send and receive spans are left out.
+    assert sorted(s.name for s in done) == sorted([request.name, *ours])
     spans_by_name = {s.name: dict(s.attributes or {}) for s in done}
     assert spans_by_name[request.name][tracing.TENANT_ID] == str(world.tenant_a)
     assert spans_by_name["chat.turn"][tracing.OUTCOME] == "answered"
@@ -689,6 +688,7 @@ async def test_a_turn_is_one_trace_without_content(
     assert spans_by_name["rag.rerank"][tracing.RAG_SOURCES] == 2
     assert tracing.RAG_TOP_SCORE in spans_by_name["rag.rerank"]
     assert spans_by_name["rag.citations"] == {
+        tracing.TENANT_ID: str(world.tenant_a),  # from its parent: every span has a tenant
         tracing.RAG_SENTENCES: 1,
         tracing.RAG_KEPT: 1,
         tracing.RAG_DROPPED: 0,

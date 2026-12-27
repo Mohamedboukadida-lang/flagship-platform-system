@@ -209,8 +209,10 @@ async def test_ingestion_traces_its_steps_with_counts_only(
         tracing.DOCUMENT_VERSION: 1,
         tracing.OUTCOME: "ready",
     }
-    assert attributes["ingest.parse"] == {tracing.INGEST_CHUNKS: SECTIONS}
+    tenant = {tracing.TENANT_ID: str(world.tenant_a)}  # inherited from ingest.document
+    assert attributes["ingest.parse"] == {**tenant, tracing.INGEST_CHUNKS: SECTIONS}
     assert attributes["ingest.embed"] == {
+        **tenant,
         tracing.INGEST_CHUNKS: SECTIONS,
         tracing.INGEST_EMBEDDED: SECTIONS,
         tracing.INGEST_REUSED: 0,
