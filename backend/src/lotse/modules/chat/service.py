@@ -302,6 +302,25 @@ async def give_feedback(
         raise errors.NotFound(f"answer {message_id} not found for this user")
 
 
+async def traces_rated_down(
+    session: AsyncSession, principal: Principal, trace_ids: Sequence[str]
+) -> set[str]:
+    """The traces among `trace_ids` whose answer someone in the tenant rated "Not helpful".
+    For the forensics viewer (M4): it reads every member's ratings, hence its permission."""
+    principal.require("traces:read")
+    if not trace_ids:
+        return set()
+    rows = await session.execute(
+        text(
+            "SELECT DISTINCT m.trace_id FROM feedback f "
+            "JOIN messages m ON m.tenant_id = f.tenant_id AND m.id = f.message_id "
+            "WHERE f.rating = 'down' AND m.trace_id = ANY(CAST(:ids AS text[]))"
+        ),
+        {"ids": list(trace_ids)},
+    )
+    return {r.trace_id for r in rows}
+
+
 # The turn.
 
 

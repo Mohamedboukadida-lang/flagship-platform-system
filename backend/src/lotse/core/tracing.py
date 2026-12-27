@@ -119,7 +119,8 @@ def instrument(app: FastAPI, settings: Settings) -> TracerProvider:
     FastAPIInstrumentor.instrument_app(
         app,
         tracer_provider=provider,
-        excluded_urls="healthz,readyz",
+        # Probes, and the traces API: reading traces should not make more of them.
+        excluded_urls="healthz,readyz,/v1/traces",
         exclude_spans=["receive", "send"],
     )
     return provider
