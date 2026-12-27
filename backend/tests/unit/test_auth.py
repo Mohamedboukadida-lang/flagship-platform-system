@@ -81,6 +81,7 @@ def test_role_permissions_match_the_spec_table_and_adr_0006() -> None:
         "budgets:manage",
         "audit:read",
         "tenant:delete",
+        "traces:read",  # M4 slice 4, not in the spec's table
     }
 
 

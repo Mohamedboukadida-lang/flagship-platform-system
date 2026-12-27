@@ -29,6 +29,9 @@ _ADMIN = _APPROVER | {
     "budgets:manage",
     "audit:read",
     "tenant:delete",
+    # The tenant's traces with their failures (M4). They name documents and threads of
+    # every member, so admins only.
+    "traces:read",
 }
 # Endpoints declare the permission they need, never the role.
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
