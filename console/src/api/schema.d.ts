@@ -202,6 +202,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/traces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Traces
+         * @description The tenant's traces of the last 7 days, newest first, with their failures. Filter by
+         *     a model call's purpose, a failure code, or the time the trace started. Pass
+         *     `next_cursor` back as `cursor` for the next page.
+         */
+        get: operations["list_traces_v1_traces_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/traces/{trace_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Trace
+         * @description One trace: its spans with tokens, cost and failure codes, and the first failing span.
+         */
+        get: operations["get_trace_v1_traces__trace_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -313,6 +355,17 @@ export interface components {
             document: components["schemas"]["DocumentOut"];
             upload: components["schemas"]["UploadOut"] | null;
         };
+        /**
+         * FailureCode
+         * @enum {string}
+         */
+        FailureCode: "RETRIEVAL_MISS" | "UNSUPPORTED_CLAIM" | "SCHEMA_VIOLATION" | "PROVIDER_ERROR" | "WRONG_ANSWER" | "TOOL_ARG_ERROR" | "GUARDRAIL_BLOCK" | "BUDGET_EXCEEDED" | "LOOP";
+        /** FailureOut */
+        FailureOut: {
+            code: components["schemas"]["FailureCode"];
+            /** Span Id */
+            span_id: string;
+        };
         /** FeedbackCreate */
         FeedbackCreate: {
             /**
@@ -404,6 +457,61 @@ export interface components {
             /** Current */
             current: boolean;
         };
+        /** SpanEventOut */
+        SpanEventOut: {
+            /** Name */
+            name: string;
+            /** Offset Ms */
+            offset_ms: number;
+            /** Attributes */
+            attributes: {
+                [key: string]: string | number | boolean;
+            };
+        };
+        /** SpanOut */
+        SpanOut: {
+            /** Span Id */
+            span_id: string;
+            /** Parent Span Id */
+            parent_span_id: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "internal" | "server" | "client" | "producer" | "consumer";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Offset Ms */
+            offset_ms: number;
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unset" | "ok" | "error";
+            /** Failure Code */
+            failure_code: string | null;
+            /** Failures */
+            failures: components["schemas"]["FailureCode"][];
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Attributes */
+            attributes: {
+                [key: string]: string | number | boolean;
+            };
+            /** Events */
+            events: components["schemas"]["SpanEventOut"][];
+        };
         /**
          * TenantList
          * @description Not paged: a user belongs to a handful of tenants.
@@ -472,6 +580,81 @@ export interface components {
             items: components["schemas"]["ThreadOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** TraceOut */
+        TraceOut: {
+            /** Trace Id */
+            trace_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Span Count */
+            span_count: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unset" | "ok" | "error";
+            /** Purposes */
+            purposes: string[];
+            /** Failures */
+            failures: components["schemas"]["FailureOut"][];
+            first_failure: components["schemas"]["FailureOut"] | null;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Spans */
+            spans: components["schemas"]["SpanOut"][];
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** TracePage */
+        TracePage: {
+            /** Items */
+            items: components["schemas"]["TraceSummary"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** TraceSummary */
+        TraceSummary: {
+            /** Trace Id */
+            trace_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Span Count */
+            span_count: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unset" | "ok" | "error";
+            /** Purposes */
+            purposes: string[];
+            /** Failures */
+            failures: components["schemas"]["FailureOut"][];
+            first_failure: components["schemas"]["FailureOut"] | null;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Cost Usd */
+            cost_usd: number;
         };
         /**
          * UploadOut
@@ -965,6 +1148,77 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_traces_v1_traces_get: {
+        parameters: {
+            query?: {
+                purpose?: string | null;
+                failure?: components["schemas"]["FailureCode"] | null;
+                since?: string | null;
+                until?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                "X-Tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TracePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_trace_v1_traces__trace_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant"?: string | null;
+            };
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceOut"];
+                };
             };
             /** @description Validation Error */
             422: {
