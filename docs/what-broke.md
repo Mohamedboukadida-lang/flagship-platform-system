@@ -2,6 +2,10 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-27 · M4 slice 3
+
+**A provider error was found twice.** The rule took the origin of a failure code to be a span with the code and no child with it. On a real turn, `rag.answer` sits between the failed `llm.complete` and `chat.turn` without the code: the gateway's own exception is not an `AppError`, so that span records only its type. `chat.turn` then counted as a second origin. Fix: no descendant with the code, not no child. The fixture test caught it, and an integration test on a real failed turn checks it.
+
 ## 2026-12-27 · M4 slice 2
 
 **An empty composite propagator crashed every request.** To ignore incoming trace context, `CompositePropagator([])` was set as the global propagator. Its `extract` returns the context it was given, which is `None` from the FastAPI instrumentation, and the instrumentation then failed on `None.get`. Fix: a small propagator (`IgnoreIncoming` in `core/tracing.py`) that returns the current context.

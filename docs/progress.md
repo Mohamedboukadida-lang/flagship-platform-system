@@ -10,7 +10,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
-| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 and 2 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
+| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 to 3 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
@@ -19,6 +19,19 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-27 · M4 slice 3 (failure detectors)
+
+- `modules/traces/detectors.py`: the failure taxonomy of spec section 13 as `FailureCode` (nine codes; `TOOL_ARG_ERROR`, `GUARDRAIL_BLOCK`, `BUDGET_EXCEEDED` and `LOOP` are defined, their detectors come with M5 to M7), and pure rules over one trace's stored spans:
+  - `RETRIEVAL_MISS` on `rag.rerank`: the answer step abstained with `no_candidates` or `low_score`, or the stored top score is under the threshold passed in (today's, so it applies to old traces).
+  - `UNSUPPORTED_CLAIM` on `rag.citations`: the citation check dropped sentences.
+  - `SCHEMA_VIOLATION` and `PROVIDER_ERROR` where the code started: the span with the code and no descendant with it, so `rag.answer` and `llm.complete`, not `chat.turn`.
+  - `WRONG_ANSWER` on `chat.turn` when the answer got a "Not helpful" (passed in).
+  - `diagnose` lists the failures in the order their spans ended and names the first.
+- Verified:
+  - `make check` 475 passed; `make test-int` 308 passed, 7 skipped. New: 17 unit tests on span fixtures (each detector positive and negative, the order of two failures, the taxonomy, the abstention reasons checked against the RAG service's) and 5 integration tests running the detectors on real turns' spans (provider error, invalid output twice, no sources with and without a "Not helpful", a good answer, an answer with one uncited sentence).
+  - The tests can fail: with `UNSUPPORTED_CLAIM` requiring two dropped sentences, a unit test and the real-turn test failed. Restored.
+- Next: slice 4 (traces API).
 
 ### 2026-12-27 · M4 slice 2 (trace store)
 
