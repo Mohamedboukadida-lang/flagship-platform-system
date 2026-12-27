@@ -14,6 +14,8 @@ export default defineConfig({
     },
   },
   test: {
+    // e2e/ holds the Playwright tests (npm run e2e), which need the running stack.
+    include: ["src/**/*.test.{ts,tsx}"],
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,

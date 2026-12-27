@@ -51,3 +51,7 @@ deploy/helm/**/charts/*.tgz
 
 # Evaluation results cache (python -m lotse.evals.rag)
 evals/.cache/
+
+# End-to-end runs (console/e2e/run.sh)
+console/e2e/logs/
+test-results/

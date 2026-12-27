@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup check fmt audit test test-int up down migrate seed run worker models \
-	console-setup console-types console-check
+	console-setup console-types console-check e2e
 
 help:  ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -57,6 +57,9 @@ console-setup:  ## Install the console's locked dependencies (needs Node 22)
 console-types:  ## After an API change: export the OpenAPI document, regenerate the console's types
 	uv run python -m lotse.openapi console/openapi.json
 	cd console && npm run gen:api
+
+e2e:  ## End-to-end tests: the console image, API, worker and a model stub (needs make up; see console/e2e/run.sh)
+	console/e2e/run.sh
 
 console-check:  ## Console: OpenAPI document and types match the code, types, lint, tests, build
 	uv run python -m lotse.openapi --check console/openapi.json
