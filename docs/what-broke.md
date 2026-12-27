@@ -2,6 +2,18 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-27 · M4 slice 2
+
+**An empty composite propagator crashed every request.** To ignore incoming trace context, `CompositePropagator([])` was set as the global propagator. Its `extract` returns the context it was given, which is `None` from the FastAPI instrumentation, and the instrumentation then failed on `None.get`. Fix: a small propagator (`IgnoreIncoming` in `core/tracing.py`) that returns the current context.
+
+**Retention deleted nothing.** `prune_spans` runs as the owner, and FORCE row-level security applies to it too. A delete policy alone is not enough: a `DELETE … WHERE started_at < …` reads a column, so the rows must also pass a SELECT policy, and for the owner `tenant_isolation` matches none. Fix: an owner-only read policy beside the delete policy. The test that checks the count caught it.
+
+**The last spans were lost at shutdown.** The writer loop runs while its stop event is unset. Once the writer was started at the end of `Resources.start()`, its task first ran when `stop()` awaited it, with the event already set, so the loop never ran and nothing was flushed. Fix: one more flush after the loop. The shutdown test caught it.
+
+**The SDK does not guard span processors.** OpenTelemetry calls `on_start` and `on_end` without a `try`, inside the code that starts or ends the span, so an exception in the buffer would fail that request or job. The buffer catches it, counts it (`SpanBuffer.broken`) and logs the error type; a test checks it.
+
+**kubeconform could not download its schemas (CI, slice 1).** The "Terraform and Helm static checks" job gave up after three attempts to fetch seven schemas from raw.githubusercontent.com. A network problem on the runner, not the manifests: the rerun passed unchanged.
+
 ## 2026-12-27 · M4 slice 1
 
 **Tests passed alone and failed together.** Once a real tracer provider is set, the FastAPI instrumentation also opens spans for plain test apps, so a problem body or a ledger row gets a trace id or not depending on which test ran first. Fix: `conftest.py` sets one provider with an in-memory exporter before any test, and the tests assert the exact trace id.

@@ -28,6 +28,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Integration and isolation tests | `make test-int` (needs `make up`) |
 | One test file or case | `uv run pytest backend/tests/unit/test_ids.py`, add `-k name` |
 | Migrations | `make migrate` |
+| Delete spans older than the retention period (the chart runs it daily) | `uv run python -m lotse.core.traces prune` |
 | Demo tenants and users | `make seed` |
 | Run the API | `make run`, then `http://localhost:8000/docs` |
 | Run the job worker | `make worker` (SIGTERM or Ctrl+C lets running jobs finish) |
@@ -134,7 +135,7 @@ docs/                decisions/ (ADRs), runbooks/, progress.md, pending.md
 - The API never does slow work: anything over a few seconds becomes a job. Jobs are at-least-once, so every handler is idempotent. One exception: a chat turn runs as a background task in the API and streams through Redis (ADR 0011).
 - PostgreSQL is the only source of truth. Redis is disposable.
 - Logs are JSON on stdout and carry ids and counts, never content: no tokens, query strings, bodies, prompts or answers. Pass fields with `extra=`; `core/logging.py` adds `request_id` and `trace_id`.
-- Spans follow the same rule. Open them with `core/spans.span()`, which records an exception by its type or AppError code, never its message. Attribute names live only in `core/tracing.py`. A job continues its enqueuer's trace through `jobs.traceparent`.
+- Spans follow the same rule. Open them with `core/spans.span()`, which records an exception by its type or AppError code, never its message. Attribute names live only in `core/tracing.py`. A job continues its enqueuer's trace through `jobs.traceparent`. Spans of a tenant are stored in `spans` by `core/traces.py`, which keeps an allowlist of attributes: a new attribute is stored only if it is named `app.*` or `gen_ai.*` (ADR 0017).
 - Primary keys are UUIDv7 from the application. Timestamps are `timestamptz` in UTC.
 - Migrations are expand-then-contract.
 - Endpoints declare the permission they need, never the role. A row in another tenant returns 404, not 403.

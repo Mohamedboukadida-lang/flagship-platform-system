@@ -10,7 +10,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
-| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slice 1 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
+| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 and 2 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
@@ -19,6 +19,21 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-27 · M4 slice 2 (trace store)
+
+- Migration 0010: the tenant table `spans` (ids, name, kind, start, duration, status, failure code, attributes and events as JSON, each capped at 8 KB), forced `tenant_isolation`, read and insert for `lotse_app`. `prune_spans(before)` is a `SECURITY DEFINER` function for `lotse_platform`; under forced RLS its owner has read and delete policies and nothing else. ADR 0017.
+- `core/traces.py`: one span processor per process. A span takes its parent's tenant; a span without a tenant is not stored. A row keeps an allowlist of attributes (`app.*`, `gen_ai.*`, the HTTP method, route and status, `error.type`), so the request span's URL with its query string, user agent and client address are never stored. A writer task in the API and in the worker writes the buffered rows every 2 s and at shutdown, one transaction per tenant, apart from every request. Failures are counted and logged with ids and counts only; nothing is retried.
+- The FastAPI instrumentation no longer makes a span per ASGI message (`exclude_spans`), and the API ignores an incoming `traceparent`.
+- Retention: `python -m lotse.core.traces prune` deletes spans older than `LOTSE_TRACE_RETENTION_DAYS` (7); the chart runs it daily as the CronJob `lotse-retention`, as `lotse_platform`.
+- Verified:
+  - `make check` 458 passed; `make test-int` 303 passed, 7 skipped. New: 5 unit tests for the buffer (the allowlist with canaries in URL, user agent and an event, no tenant, tenant inheritance, a full buffer, a span that cannot be converted); 7 isolation tests; 8 integration tests (a request stored with its route and without its URL, an anonymous request not stored, a forged `traceparent` ignored, a store that refuses commits while the request still succeeds, a database that is down, retention across tenants, the flush at shutdown, a turn's span tree).
+  - The allowlist test can fail: with `http.url` added to the allowlist, the unit and the integration test failed on it. Restored.
+  - Migration 0010 upgraded, downgraded to 0009 and upgraded again on a throwaway database: the grants and the three policies as intended.
+  - `make e2e` passed. `lotse_e2e` then held the run's traces (31 spans, 18 traces): the upload request, its `job.run` in the worker and the ingest steps as one tree, and the chat request with its turn, RAG steps and model call. Every stored attribute name is on the allowlist.
+  - `python -m lotse.core.traces prune` against the local database: exit 0, one log line with the count.
+  - `helm lint`; kubeconform: 24 resources valid, the CronJob included. gitleaks: no leaks.
+- Next: slice 3 (failure detectors).
 
 ### 2026-12-27 · M4 slice 1 (spans)
 
