@@ -116,6 +116,13 @@ instanceMetadata:
 migrate:
   enabled: true
 
+# Daily deletion of spans older than `traceDays` (spec section 13, ADR 0017). Cluster time
+# is UTC; the demo is stopped at night, so a missed run is caught up when it starts.
+retention:
+  enabled: true
+  schedule: "17 6 * * *"
+  traceDays: 7
+
 # Demo tenants and members (idempotent). Off unless this is the demo.
 seed:
   enabled: false

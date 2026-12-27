@@ -1,0 +1,57 @@
+{{- if .Values.retention.enabled }}
+{{- $name := include "lotse.name" . -}}
+{{- $db := include "lotse.dbHost" . -}}
+# Deletes spans older than the retention period, in every tenant, as lotse_platform: it may
+# only call prune_spans (ADR 0002), so it needs neither the app role nor the admin password.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-retention
+  labels: {{- include "lotse.labels" (dict "ctx" . "component" "retention") | nindent 4 }}
+spec:
+  schedule: {{ .Values.retention.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # A cluster that was stopped at the scheduled time runs the job once when it comes back.
+  startingDeadlineSeconds: 86400
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {{- include "lotse.labels" (dict "ctx" . "component" "retention") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: retention
+              image: {{ include "lotse.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "lotse.core.traces", "prune", "--log-config", "backend/logging.json"]
+              env:
+                {{- include "lotse.secretEnv" (dict "ctx" . "key" "LOTSE_PLATFORM_DB_PASSWORD") | nindent 16 }}
+                - name: LOTSE_PLATFORM_DATABASE_URL
+                  value: postgresql://lotse_platform:$(LOTSE_PLATFORM_DB_PASSWORD)@{{ $db }}:5432/lotse
+                - name: LOTSE_TRACE_RETENTION_DAYS
+                  value: {{ .Values.retention.traceDays | quote }}
+              securityContext:
+                {{- include "lotse.containerSecurity" . | nindent 16 }}
+                readOnlyRootFilesystem: true
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 256Mi }
+              volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          volumes: [{ name: tmp, emptyDir: {} }]
+{{- end }}
