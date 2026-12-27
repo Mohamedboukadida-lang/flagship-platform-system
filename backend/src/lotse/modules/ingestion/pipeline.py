@@ -18,6 +18,9 @@ from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from uuid import UUID
 
+from opentelemetry import trace
+
+from lotse.core import spans, tracing
 from lotse.core.jobs import HandlerSpec, JobContext
 from lotse.core.storage import ObjectStore
 from lotse.llm.embeddings import Embeddings
@@ -57,8 +60,14 @@ async def ingest(
     document_id = UUID(str(ctx.job.payload["document_id"]))
     version = int(ctx.job.payload["version"])
     fields = {"document_id": str(document_id), "version": version, "job_id": str(ctx.job.id)}
+    attributes: spans.Attributes = {
+        tracing.TENANT_ID: str(ctx.job.tenant_id),
+        tracing.DOCUMENT_ID: str(document_id),
+        tracing.DOCUMENT_VERSION: version,
+    }
     try:
-        await _ingest(ctx, objects, embeddings, parse, document_id, version, fields)
+        with spans.span("ingest.document", attributes):
+            await _ingest(ctx, objects, embeddings, parse, document_id, version, fields)
     except UnsupportedFile as exc:
         await _fail(ctx, document_id, str(exc))
         log.info("document failed", extra={**fields, "error": type(exc).__name__})
@@ -85,6 +94,7 @@ async def _ingest(
     async with ctx.tenant_session() as session:
         source = await documents.ingest_source(session, document_id, version)
     if source is None:
+        trace.get_current_span().set_attribute(tracing.OUTCOME, "skipped")
         log.info("document ingest skipped", extra=fields)
         return
 
@@ -94,12 +104,14 @@ async def _ingest(
     if hashlib.sha256(data).digest() != source.sha256:
         raise UnsupportedFile("the stored file does not match its upload; upload it again")
 
-    try:
-        async with asyncio.timeout(PARSE_TIMEOUT.total_seconds()):
-            chunks = await parse(data, source.mime)
-    except TimeoutError:
-        # Deterministic: the same file would run out of time again.
-        raise UnsupportedFile("the file took too long to read") from None
+    with spans.span("ingest.parse") as parse_span:
+        try:
+            async with asyncio.timeout(PARSE_TIMEOUT.total_seconds()):
+                chunks = await parse(data, source.mime)
+        except TimeoutError:
+            # Deterministic: the same file would run out of time again.
+            raise UnsupportedFile("the file took too long to read") from None
+        parse_span.set_attribute(tracing.INGEST_CHUNKS, len(chunks))
     if not chunks:
         raise UnsupportedFile("no text found in the file (scanned pages need OCR)")
 
@@ -108,6 +120,41 @@ async def _ingest(
             session, source, [c.content_hash for c in chunks]
         )
     missing = [c for c in chunks if c.ordinal not in stored]
+    with spans.span("ingest.embed", {tracing.INGEST_CHUNKS: len(missing)}) as embed_span:
+        embedded = await _embed_and_store(ctx, embeddings, source, missing, known)
+        embed_span.set_attributes(
+            {tracing.INGEST_EMBEDDED: embedded, tracing.INGEST_REUSED: len(missing) - embedded}
+        )
+
+    async with ctx.tenant_session() as session:
+        outcome = await documents.finish_ingest(session, source, len(chunks))
+    trace.get_current_span().set_attribute(tracing.OUTCOME, outcome)
+    if outcome == "incomplete":
+        # Another attempt changed this version's chunks meanwhile: try again later.
+        raise IncompleteIngest(f"{len(chunks)} chunks expected")
+    log.info(
+        "document ingest finished",
+        extra={
+            **fields,
+            "outcome": outcome,
+            "chunks": len(chunks),
+            "embedded": embedded,
+            "reused": len(missing) - embedded,
+            "already_stored": len(stored),
+            "ms": round((time.monotonic() - started) * 1000),
+        },
+    )
+
+
+async def _embed_and_store(
+    ctx: JobContext,
+    embeddings: Embeddings,
+    source: documents.IngestSource,
+    missing: list[Chunk],
+    known: set[bytes],
+) -> int:
+    """Embeds the chunks not stored yet, batch by batch, each batch committed on its own.
+    Returns how many texts were embedded; the rest reused a stored embedding."""
     embedded = 0
     for start in range(0, len(missing), BATCH):
         batch = missing[start : start + BATCH]
@@ -132,24 +179,7 @@ async def _ingest(
                 ],
             )
         known.update(vectors)
-
-    async with ctx.tenant_session() as session:
-        outcome = await documents.finish_ingest(session, source, len(chunks))
-    if outcome == "incomplete":
-        # Another attempt changed this version's chunks meanwhile: try again later.
-        raise IncompleteIngest(f"{len(chunks)} chunks expected")
-    log.info(
-        "document ingest finished",
-        extra={
-            **fields,
-            "outcome": outcome,
-            "chunks": len(chunks),
-            "embedded": embedded,
-            "reused": len(missing) - embedded,
-            "already_stored": len(stored),
-            "ms": round((time.monotonic() - started) * 1000),
-        },
-    )
+    return embedded
 
 
 async def _fail(ctx: JobContext, document_id: UUID, reason: str) -> None:

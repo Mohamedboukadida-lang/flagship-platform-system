@@ -14,8 +14,12 @@ import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI
+from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind
 from redis.asyncio import Redis
 
+from lotse.core import tracing
 from lotse.core.idempotency import request_hash
 from lotse.core.ids import new_id
 from lotse.core.resources import Resources
@@ -627,3 +631,87 @@ async def test_shutdown_lets_a_turn_that_finishes_in_time_finish(
     events = await stream_of(redis, UUID(name.decode().rsplit(":", 1)[1]))
     assert events[-1][0] == "done"
     assert await admin.fetchval("SELECT count(*) FROM messages WHERE role = 'assistant'") == 1
+
+
+# Traces
+
+
+async def finished(exported: InMemorySpanExporter, last: str) -> list[ReadableSpan]:
+    """The spans finished so far, once `last` is among them. The turn's span ends just after
+    its `done` event is sent, so poll briefly; fails after 5 s."""
+    for _ in range(100):
+        done = list(exported.get_finished_spans())
+        if any(s.name == last for s in done):
+            return done
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"no {last} span")
+
+
+def parents(done: list[ReadableSpan]) -> dict[str, str | None]:
+    """Each span's parent by name, for spans whose names are unique in `done`."""
+    names = {s.context.span_id: s.name for s in done}
+    unique = [s for s in done if [x.name for x in done].count(s.name) == 1]
+    return {s.name: names.get(s.parent.span_id) if s.parent else None for s in unique}
+
+
+async def test_a_turn_is_one_trace_without_content(
+    chat: Chat, world: World, handbook: tuple[UUID, UUID], exported_spans: InMemorySpanExporter
+) -> None:
+    # Canary words in the question, the answer and the document must reach no span.
+    chat.models.replies = [answer_json(("Staff get two days, says Quokkaword.", ["S1"]))]
+    thread = await chat.thread()
+    exported_spans.clear()
+    await chat.ask(thread, "How much leave, Zebraword?")
+    done = await finished(exported_spans, "chat.turn")
+
+    assert len({s.context.trace_id for s in done}) == 1
+    [request] = [s for s in done if s.kind == SpanKind.SERVER]
+    ours = {
+        "chat.turn": request.name,
+        "rag.rewrite": "chat.turn",
+        "rag.retrieve": "chat.turn",
+        "llm.embed": "rag.retrieve",
+        "rag.rerank": "chat.turn",
+        "rag.answer": "chat.turn",
+        "llm.complete": "rag.answer",
+        "rag.citations": "rag.answer",
+    }
+    found = parents(done)
+    assert {name: found.get(name) for name in ours} == ours
+    # The rest is the instrumentation's own: the request and its ASGI send and receive.
+    others = [s for s in done if s.name not in ours and s is not request]
+    assert all(s.parent and s.parent.span_id == request.context.span_id for s in others)
+    spans_by_name = {s.name: dict(s.attributes or {}) for s in done}
+    assert spans_by_name[request.name][tracing.TENANT_ID] == str(world.tenant_a)
+    assert spans_by_name["chat.turn"][tracing.OUTCOME] == "answered"
+    assert spans_by_name["rag.rewrite"][tracing.RAG_FALLBACK] == "no_history"
+    assert spans_by_name["rag.retrieve"][tracing.RAG_HITS] == 2
+    assert spans_by_name["rag.rerank"][tracing.RAG_SOURCES] == 2
+    assert tracing.RAG_TOP_SCORE in spans_by_name["rag.rerank"]
+    assert spans_by_name["rag.citations"] == {
+        tracing.RAG_SENTENCES: 1,
+        tracing.RAG_KEPT: 1,
+        tracing.RAG_DROPPED: 0,
+    }
+    assert spans_by_name["llm.complete"][tracing.PURPOSE] == "rag.answer"
+    assert spans_by_name["llm.complete"][tracing.GEN_AI_REQUEST_MODEL] == "qwen2.5:7b"
+
+    everything = " ".join(s.to_json() for s in done)
+    for content in ("Zebraword", "Quokkaword", "two days", "How much leave", "per month"):
+        assert content not in everything
+
+
+async def test_a_failed_turn_marks_its_span_and_the_failing_step(
+    chat: Chat, handbook: tuple[UUID, UUID], exported_spans: InMemorySpanExporter
+) -> None:
+    chat.models.replies = ["not json", "still not json"]
+    thread = await chat.thread()
+    events = await chat.ask(thread)
+    assert events[-1][1] == "error"
+    done = await finished(exported_spans, "chat.turn")
+    codes = {
+        s.name: (s.attributes or {}).get(tracing.FAILURE_CODE)
+        for s in done
+        if s.name in {"chat.turn", "rag.answer"}
+    }
+    assert codes == {"chat.turn": "model_output_invalid", "rag.answer": "model_output_invalid"}

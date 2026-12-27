@@ -10,7 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from lotse.core.ids import new_id
 from lotse.core.logging import request_id_var
-from lotse.core.tracing import ATTR_REQUEST_ID, current_trace_id
+from lotse.core.tracing import REQUEST_ID, current_trace_id
 
 access_log = logging.getLogger("lotse.access")
 
@@ -38,7 +38,7 @@ class RequestContextMiddleware:
         request_id = incoming if _VALID_REQUEST_ID.fullmatch(incoming) else str(new_id())
         state = scope.setdefault("state", {})
         state["request_id"] = request_id
-        trace.get_current_span().set_attribute(ATTR_REQUEST_ID, request_id)
+        trace.get_current_span().set_attribute(REQUEST_ID, request_id)
         token = request_id_var.set(request_id)
 
         status = 500  # stays 500 if the app raises before a response starts

@@ -28,7 +28,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lotse.core import db, storage
+from lotse.core import db, spans, storage, tracing
 from lotse.core.jobs import LEASE, HandlerSpec, Job, JobContext, JobQueue
 from lotse.llm.embeddings import open_embeddings
 from lotse.modules.ingestion import pipeline as ingestion
@@ -102,29 +102,44 @@ class Worker:
             "kind": job.kind,
             "attempt": job.attempts,
         }
+        attributes: spans.Attributes = {
+            tracing.TENANT_ID: str(job.tenant_id),
+            tracing.JOB_ID: str(job.id),
+            tracing.JOB_KIND: job.kind,
+            tracing.JOB_ATTEMPT: job.attempts,
+        }
         try:
-            handler = asyncio.create_task(self._handle(job))
-            heartbeat = asyncio.create_task(self._keep_lease(job, handler))
-            try:
-                await handler
-            except asyncio.CancelledError:
-                if not heartbeat.done() or heartbeat.result() is not False:
-                    raise
-                log.warning("job lease lost, attempt abandoned", extra=fields)
-                return
-            except Exception as error:
-                status = await self._queue.fail(job, error)
-                log.warning(
-                    "job failed",
-                    extra={**fields, "error": type(error).__name__, "status": status},
-                )
-                return
-            finally:
-                heartbeat.cancel()
-            if await self._queue.complete(job):
-                log.info("job done", extra=fields)
-            else:
-                log.warning("job lease lost, result discarded", extra=fields)
+            # The enqueuer's trace goes on here; the handler task inherits the span.
+            with spans.span(
+                "job.run", attributes, parent=spans.parent_from(job.traceparent)
+            ) as job_span:
+                handler = asyncio.create_task(self._handle(job))
+                heartbeat = asyncio.create_task(self._keep_lease(job, handler))
+                try:
+                    await handler
+                except asyncio.CancelledError:
+                    if not heartbeat.done() or heartbeat.result() is not False:
+                        raise
+                    job_span.set_attribute(tracing.OUTCOME, "lease_lost")
+                    log.warning("job lease lost, attempt abandoned", extra=fields)
+                    return
+                except Exception as error:
+                    spans.record_error(job_span, error)
+                    status = await self._queue.fail(job, error)
+                    job_span.set_attribute(tracing.OUTCOME, status or "lease_lost")
+                    log.warning(
+                        "job failed",
+                        extra={**fields, "error": type(error).__name__, "status": status},
+                    )
+                    return
+                finally:
+                    heartbeat.cancel()
+                if await self._queue.complete(job):
+                    job_span.set_attribute(tracing.OUTCOME, "done")
+                    log.info("job done", extra=fields)
+                else:
+                    job_span.set_attribute(tracing.OUTCOME, "lease_lost")
+                    log.warning("job lease lost, result discarded", extra=fields)
         except Exception:
             # Recording the outcome failed. The lease expires and the job runs again.
             log.exception("job outcome not recorded", extra=fields)
@@ -171,6 +186,7 @@ async def serve(settings: Settings, handlers: Mapping[str, HandlerSpec] | None =
         async with handlers_for(settings) as built:
             await serve(settings, built)
         return
+    tracing.configure(settings, "lotse-worker")
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     signals = (signal.SIGTERM, signal.SIGINT)

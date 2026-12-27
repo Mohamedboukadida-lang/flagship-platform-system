@@ -8,10 +8,12 @@ from uuid import UUID
 import jwt
 from fastapi import Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from opentelemetry import trace
 from starlette.concurrency import run_in_threadpool
 
 from lotse.core.errors import BadRequest, Forbidden, Unauthorized
 from lotse.core.ids import new_id
+from lotse.core.tracing import TENANT_ID
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -138,4 +140,5 @@ async def get_principal(
         permissions=ROLE_PERMISSIONS[row["role"]],
     )
     request.state.principal = principal
+    trace.get_current_span().set_attribute(TENANT_ID, str(principal.tenant_id))
     return principal

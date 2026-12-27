@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lotse.core.db import PlatformDB, tenant_session_for
 from lotse.core.ids import new_id
+from lotse.core.spans import traceparent
 
 LEASE = timedelta(minutes=5)
 MAX_ERROR_CHARS = 2000
@@ -43,6 +44,8 @@ class Job:
     payload: dict[str, Any]
     attempts: int
     max_attempts: int
+    # The enqueuer's trace context: the job's spans continue that trace. None: a new one.
+    traceparent: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,15 +96,22 @@ async def enqueue(
     *,
     delay: timedelta = timedelta(0),
 ) -> UUID:
-    """Add a job in the session's transaction, for the session's tenant. Returns its id."""
+    """Add a job in the session's transaction, for the session's tenant. Returns its id.
+    The job continues the current trace, if there is one."""
     job_id = new_id()
     await session.execute(
         text(
-            "INSERT INTO jobs (id, tenant_id, kind, payload, run_after) "
+            "INSERT INTO jobs (id, tenant_id, kind, payload, run_after, traceparent) "
             "VALUES (:id, app_tenant(), :kind, CAST(:payload AS jsonb), "
-            "now() + CAST(:delay AS interval))"
+            "now() + CAST(:delay AS interval), :traceparent)"
         ),
-        {"id": job_id, "kind": kind, "payload": encode_payload(payload), "delay": delay},
+        {
+            "id": job_id,
+            "kind": kind,
+            "payload": encode_payload(payload),
+            "delay": delay,
+            "traceparent": traceparent(),
+        },
     )
     return job_id
 
@@ -127,6 +137,7 @@ class JobQueue:
             payload=json.loads(row["payload"]),
             attempts=row["attempts"],
             max_attempts=row["max_attempts"],
+            traceparent=row["traceparent"],
         )
 
     async def heartbeat(self, job: Job) -> bool:

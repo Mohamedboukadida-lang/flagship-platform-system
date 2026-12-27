@@ -1,6 +1,7 @@
 import httpx
 import pytest
 from fastapi import FastAPI
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from lotse.core.errors import Forbidden, Unauthorized, install_error_handlers
 
@@ -31,9 +32,10 @@ def http() -> httpx.AsyncClient:
 
 
 async def test_app_error_is_problem_json_without_the_internal_detail(
-    http: httpx.AsyncClient,
+    http: httpx.AsyncClient, exported_spans: InMemorySpanExporter
 ) -> None:
     response = await http.get("/forbidden")
+    [request_span] = [s for s in exported_spans.get_finished_spans() if s.name == "GET /forbidden"]
     assert response.status_code == 403
     assert response.headers["content-type"] == "application/problem+json"
     body = response.json()
@@ -43,7 +45,7 @@ async def test_app_error_is_problem_json_without_the_internal_detail(
         "status": 403,
         "detail": "Not allowed",
         "code": "forbidden",
-        "trace_id": None,
+        "trace_id": format(request_span.context.trace_id, "032x"),  # the request's trace
     }
     assert "internal" not in response.text
 

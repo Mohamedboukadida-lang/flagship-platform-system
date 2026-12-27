@@ -9,6 +9,7 @@ import math
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 
+from lotse.core import spans, tracing
 from lotse.llm.client import EmbeddingClient, OpenAICompatibleClient, ProviderError
 from lotse.settings import Settings
 
@@ -40,6 +41,15 @@ class Embeddings:
         return vector
 
     async def _embed(self, texts: list[str]) -> list[list[float]]:
+        attributes: spans.Attributes = {
+            tracing.GEN_AI_OPERATION: "embeddings",
+            tracing.GEN_AI_REQUEST_MODEL: self._model,
+            tracing.EMBED_TEXTS: len(texts),
+        }
+        with spans.span("llm.embed", attributes):
+            return await self._embed_batches(texts)
+
+    async def _embed_batches(self, texts: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []
         for start in range(0, len(texts), self._batch_size):
             batch = texts[start : start + self._batch_size]

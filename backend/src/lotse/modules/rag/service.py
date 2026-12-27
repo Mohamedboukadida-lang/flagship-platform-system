@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lotse.core import spans, tracing
 from lotse.core.auth import Principal
 from lotse.core.errors import ValidationFailed
 from lotse.llm.client import Message, ProviderError
@@ -85,7 +86,7 @@ def usable_query(text: str) -> str | None:
     return query
 
 
-async def rewrite(
+async def _rewrite(
     gateway: Gateway,
     prompts: Prompts,
     ctx: CallContext,
@@ -95,11 +96,6 @@ async def rewrite(
     turns: int = 4,
     budget_seconds: float = 3.0,
 ) -> Rewrite:
-    """A standalone search query for `question`, given the last `turns` of `history`.
-
-    Never fails: without history the question already stands alone, and when the model is
-    slow, down or answers something unusable, the raw question is searched instead.
-    """
     recent = list(history)[-turns:] if turns > 0 else []
     if not recent:
         return Rewrite(question, "no_history")
@@ -131,6 +127,29 @@ async def rewrite(
     return Rewrite(query, None)
 
 
+async def rewrite(
+    gateway: Gateway,
+    prompts: Prompts,
+    ctx: CallContext,
+    question: str,
+    history: Sequence[Turn],
+    *,
+    turns: int = 4,
+    budget_seconds: float = 3.0,
+) -> Rewrite:
+    """A standalone search query for `question`, given the last `turns` of `history`.
+
+    Never fails: without history the question already stands alone, and when the model is
+    slow, down or answers something unusable, the raw question is searched instead.
+    """
+    with spans.span("rag.rewrite", {tracing.TENANT_ID: str(ctx.tenant_id)}) as current:
+        result = await _rewrite(
+            gateway, prompts, ctx, question, history, turns=turns, budget_seconds=budget_seconds
+        )
+        spans.set_attributes(current, {tracing.RAG_FALLBACK: result.fallback})
+        return result
+
+
 async def retrieve(
     session: AsyncSession,
     principal: Principal,
@@ -143,10 +162,14 @@ async def retrieve(
 ) -> list[SearchHit]:
     """The top `k` chunks for `query` the caller may read. Keyword mode embeds nothing."""
     principal.require("documents:read")  # before paying for an embedding
-    vector = None if mode == "keyword" else await embeddings.query(query)
-    return await documents.search(
-        session, principal, query, vector, mode=mode, collection_ids=collection_ids, k=k
-    )
+    attributes = {tracing.TENANT_ID: str(principal.tenant_id), tracing.RAG_MODE: mode}
+    with spans.span("rag.retrieve", attributes) as current:
+        vector = None if mode == "keyword" else await embeddings.query(query)
+        hits = await documents.search(
+            session, principal, query, vector, mode=mode, collection_ids=collection_ids, k=k
+        )
+        current.set_attribute(tracing.RAG_HITS, len(hits))
+        return hits
 
 
 @dataclass(frozen=True)
@@ -168,7 +191,7 @@ def _fused(
     return Reranked([Ranked(hit, None) for hit in hits[:keep]], fallback)
 
 
-async def rerank(
+async def _rerank(
     reranker: Reranker | None,
     query: str,
     hits: Sequence[SearchHit],
@@ -177,12 +200,6 @@ async def rerank(
     candidates: int = 10,
     budget_seconds: float = 2.5,
 ) -> Reranked:
-    """The `keep` best of the first `candidates` hits by the cross-encoder, best first.
-
-    Never fails: without a reranker, or when it errs or runs out of time, the first `keep`
-    hits in fused order. Only `candidates` are scored because the cost grows with each pair
-    (ADR 0010: about 0.16 s per 512-token pair on two CPU threads).
-    """
     if keep > candidates:
         raise ValueError("keep must not exceed candidates")
     if reranker is None:
@@ -207,6 +224,38 @@ async def rerank(
     # Stable: equal scores keep the fused order.
     order = sorted(range(len(pool)), key=lambda i: -scores[i])
     return Reranked([Ranked(pool[i], scores[i]) for i in order[:keep]], None)
+
+
+async def rerank(
+    reranker: Reranker | None,
+    query: str,
+    hits: Sequence[SearchHit],
+    *,
+    keep: int = 6,
+    candidates: int = 10,
+    budget_seconds: float = 2.5,
+) -> Reranked:
+    """The `keep` best of the first `candidates` hits by the cross-encoder, best first.
+
+    Never fails: without a reranker, or when it errs or runs out of time, the first `keep`
+    hits in fused order. Only `candidates` are scored because the cost grows with each pair
+    (ADR 0010: about 0.16 s per 512-token pair on two CPU threads).
+    """
+    attributes = {tracing.RAG_HITS: len(hits), tracing.RAG_CANDIDATES: min(len(hits), candidates)}
+    with spans.span("rag.rerank", attributes) as current:
+        result = await _rerank(
+            reranker, query, hits, keep=keep, candidates=candidates, budget_seconds=budget_seconds
+        )
+        top = result.hits[0].rerank_score if result.hits else None
+        spans.set_attributes(
+            current,
+            {
+                tracing.RAG_SOURCES: len(result.hits),
+                tracing.RAG_FALLBACK: result.fallback,
+                tracing.RAG_TOP_SCORE: top,
+            },
+        )
+        return result
 
 
 def abstain_reason(
@@ -332,7 +381,7 @@ def validate_citations(output: RagOutput, hits: Sequence[SearchHit]) -> tuple[li
     return kept, len(output.sentences) - len(kept)
 
 
-async def answer(
+async def _answer(
     gateway: Gateway,
     prompts: Prompts,
     ctx: CallContext,
@@ -341,9 +390,6 @@ async def answer(
     *,
     threshold: float | None = None,
 ) -> Answer:
-    """An answer to `question` from the reranked hits, every sentence citing them, or an
-    abstention. Raises ValidationFailed when the reply is unusable twice, and lets provider
-    errors through: a request the model cannot serve is not repaired."""
     early = abstain_reason(reranked, threshold)
     fields = {"tenant_id": str(ctx.tenant_id), "sources": len(reranked.hits)}
     if early is not None:
@@ -389,7 +435,9 @@ async def answer(
                 "rag answer invalid after repair", extra={**fields, "errors": again.error_count()}
             )
             raise ValidationFailed("rag answer invalid after one repair") from None
-    kept, dropped = validate_citations(output, hits)
+    with spans.span("rag.citations", {tracing.RAG_SENTENCES: len(output.sentences)}) as check:
+        kept, dropped = validate_citations(output, hits)
+        check.set_attributes({tracing.RAG_KEPT: len(kept), tracing.RAG_DROPPED: dropped})
     counts = {**fields, "sentences": len(output.sentences), "kept": len(kept), "dropped": dropped}
     if not output.answerable or not kept:
         log.info(
@@ -398,3 +446,33 @@ async def answer(
         return Answer.abstain("not_in_sources", dropped=dropped, repaired=repaired)
     log.info("rag answer", extra={**counts, "abstained": None, "repaired": repaired})
     return Answer(tuple(kept), None, dropped, repaired)
+
+
+async def answer(
+    gateway: Gateway,
+    prompts: Prompts,
+    ctx: CallContext,
+    question: str,
+    reranked: Reranked,
+    *,
+    threshold: float | None = None,
+) -> Answer:
+    """An answer to `question` from the reranked hits, every sentence citing them, or an
+    abstention. Raises ValidationFailed when the reply is unusable twice, and lets provider
+    errors through: a request the model cannot serve is not repaired."""
+    attributes: spans.Attributes = {
+        tracing.TENANT_ID: str(ctx.tenant_id),
+        tracing.RAG_SOURCES: len(reranked.hits),
+    }
+    with spans.span("rag.answer", attributes) as current:
+        result = await _answer(gateway, prompts, ctx, question, reranked, threshold=threshold)
+        spans.set_attributes(
+            current,
+            {
+                tracing.RAG_KEPT: len(result.sentences),
+                tracing.RAG_DROPPED: result.dropped,
+                tracing.RAG_ABSTAINED: result.abstained,
+                tracing.RAG_REPAIRED: result.repaired,
+            },
+        )
+        return result

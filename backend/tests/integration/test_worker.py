@@ -9,11 +9,14 @@ from uuid import UUID
 
 import asyncpg
 import pytest
+from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lotse import worker as worker_module
-from lotse.core import db
+from lotse.core import db, spans, tracing
 from lotse.core.jobs import LEASE, HandlerSpec, JobContext, JobQueue, NonRetryable, enqueue
 from lotse.settings import Settings
 from lotse.worker import Worker
@@ -311,3 +314,94 @@ async def test_sigterm_lets_the_running_job_finish(
     release.set()
     await asyncio.wait_for(serving, timeout=10)
     assert (await wait_for_status(admin, job_id, "done"))["attempts"] == 1
+
+
+# Traces
+
+
+async def test_a_job_continues_the_trace_of_its_enqueuer(
+    sessions: async_sessionmaker[AsyncSession],
+    admin: asyncpg.Connection,
+    world: World,
+    start: Callable[..., Running],
+    exported_spans: InMemorySpanExporter,
+) -> None:
+    seen: list[str | None] = []
+
+    async def handler(ctx: JobContext) -> None:
+        seen.append(tracing.current_trace_id())
+
+    with spans.span("request") as request:
+        job_id = await add_job(sessions, world)
+    start(handlers(handler))
+    await wait_for_status(admin, job_id, "done")
+    await wait_for_span(exported_spans, "job.run")
+
+    trace_id = format(request.get_span_context().trace_id, "032x")
+    assert await admin.fetchval("SELECT traceparent FROM jobs WHERE id = $1", job_id) == (
+        f"00-{trace_id}-{request.get_span_context().span_id:016x}-"
+        f"{request.get_span_context().trace_flags:02x}"
+    )
+    [job_span] = [s for s in exported_spans.get_finished_spans() if s.name == "job.run"]
+    assert format(job_span.context.trace_id, "032x") == trace_id
+    assert job_span.parent is not None
+    assert job_span.parent.span_id == request.get_span_context().span_id
+    assert seen == [trace_id]  # the handler runs inside the job's span
+    assert dict(job_span.attributes or {}) == {
+        tracing.TENANT_ID: str(world.tenant_a),
+        tracing.JOB_ID: str(job_id),
+        tracing.JOB_KIND: KIND,
+        tracing.JOB_ATTEMPT: 1,
+        tracing.OUTCOME: "done",
+    }
+
+
+async def test_a_job_enqueued_outside_a_trace_starts_its_own(
+    sessions: async_sessionmaker[AsyncSession],
+    admin: asyncpg.Connection,
+    world: World,
+    start: Callable[..., Running],
+    exported_spans: InMemorySpanExporter,
+) -> None:
+    async def handler(ctx: JobContext) -> None:
+        pass
+
+    job_id = await add_job(sessions, world)
+    start(handlers(handler))
+    await wait_for_status(admin, job_id, "done")
+    job_span = await wait_for_span(exported_spans, "job.run")
+    assert await admin.fetchval("SELECT traceparent FROM jobs WHERE id = $1", job_id) is None
+    assert job_span.parent is None
+
+
+async def test_a_failed_job_marks_its_span_with_the_outcome_and_error_type_only(
+    sessions: async_sessionmaker[AsyncSession],
+    admin: asyncpg.Connection,
+    world: World,
+    start: Callable[..., Running],
+    exported_spans: InMemorySpanExporter,
+) -> None:
+    async def handler(ctx: JobContext) -> None:
+        raise NonRetryable("file says: canary-content")
+
+    job_id = await add_job(sessions, world)
+    start(handlers(handler))
+    await wait_for_status(admin, job_id, "failed")
+    job_span = await wait_for_span(exported_spans, "job.run")
+    assert job_span.attributes is not None
+    assert job_span.attributes[tracing.OUTCOME] == "failed"
+    assert job_span.status.status_code == StatusCode.ERROR
+    assert job_span.status.description == "NonRetryable"
+    assert "canary" not in job_span.to_json()
+
+
+async def wait_for_span(exported: InMemorySpanExporter, name: str) -> ReadableSpan:
+    """The finished span called `name`. A job's span ends just after its outcome is
+    recorded, so poll briefly; fails after 5 s."""
+    for _ in range(100):
+        found = [s for s in exported.get_finished_spans() if s.name == name]
+        if found:
+            [span] = found
+            return span
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"no {name} span")

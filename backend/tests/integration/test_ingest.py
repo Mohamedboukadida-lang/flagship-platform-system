@@ -19,10 +19,11 @@ from uuid import UUID
 import asyncpg
 import httpx
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lotse.core import db, storage
+from lotse.core import db, storage, tracing
 from lotse.core.auth import ROLE_PERMISSIONS, Principal
 from lotse.core.ids import new_id
 from lotse.core.jobs import Job, JobContext, JobQueue
@@ -176,6 +177,47 @@ async def test_a_document_becomes_ready_with_its_chunks_embedded_in_batches(
         document_id,
     )
     assert found == 7
+
+
+async def test_ingestion_traces_its_steps_with_counts_only(
+    uploads: Uploads,
+    queue: JobQueue,
+    sessions: async_sessionmaker[AsyncSession],
+    objects: ObjectStore,
+    world: World,
+    exported_spans: InMemorySpanExporter,
+) -> None:
+    document_id = await uploads.upload(MARKDOWN)
+    ctx = JobContext(await claim(queue), sessions)
+    exported_spans.clear()
+    await pipeline.ingest(ctx, objects, embeddings(FakeEmbeddingClient()), parse_and_chunk)
+
+    done = exported_spans.get_finished_spans()
+    by_id = {s.context.span_id: s.name for s in done}
+    shape = sorted((s.name, by_id.get(s.parent.span_id) if s.parent else None) for s in done)
+    assert shape == [
+        ("ingest.document", None),
+        ("ingest.embed", "ingest.document"),
+        ("ingest.parse", "ingest.document"),
+        ("llm.embed", "ingest.embed"),  # one per stored batch
+        ("llm.embed", "ingest.embed"),
+    ]
+    attributes = {s.name: dict(s.attributes or {}) for s in done}
+    assert attributes["ingest.document"] == {
+        tracing.TENANT_ID: str(world.tenant_a),
+        tracing.DOCUMENT_ID: str(document_id),
+        tracing.DOCUMENT_VERSION: 1,
+        tracing.OUTCOME: "ready",
+    }
+    assert attributes["ingest.parse"] == {tracing.INGEST_CHUNKS: SECTIONS}
+    assert attributes["ingest.embed"] == {
+        tracing.INGEST_CHUNKS: SECTIONS,
+        tracing.INGEST_EMBEDDED: SECTIONS,
+        tracing.INGEST_REUSED: 0,
+    }
+    texts = [(s.attributes or {})[tracing.EMBED_TEXTS] for s in done if s.name == "llm.embed"]
+    assert texts == [32, 8]
+    assert "accrue" not in " ".join(s.to_json() for s in done)
 
 
 async def test_running_the_job_again_changes_nothing(

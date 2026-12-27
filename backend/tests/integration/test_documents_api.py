@@ -11,9 +11,11 @@ import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lotse.core import db
+from lotse.core import db, tracing
 from lotse.core.auth import ROLE_PERMISSIONS, Principal
 from lotse.core.storage import ObjectStore
 from lotse.modules.documents import service
@@ -121,6 +123,27 @@ async def test_upload_flow_registers_uploads_completes_and_queues_ingestion(
     assert await jobs(admin) == [
         (world.tenant_a, "ingest_document", f'{{"version": 1, "document_id": "{document}"}}')
     ]
+
+
+async def test_ingestion_is_queued_in_the_trace_of_the_completing_request(
+    api: Api,
+    s3: httpx.AsyncClient,
+    admin: asyncpg.Connection,
+    world: World,
+    exported_spans: InMemorySpanExporter,
+) -> None:
+    collection = await api.collection()
+    body = (await api.register(collection)).json()
+    assert await put(s3, body["upload"]) == 200
+    exported_spans.clear()
+    assert (await api.complete(body["document"]["id"])).status_code == 202
+
+    [request] = [s for s in exported_spans.get_finished_spans() if s.kind == SpanKind.SERVER]
+    assert request.attributes is not None
+    assert request.attributes[tracing.TENANT_ID] == str(world.tenant_a)
+    traceparent = await admin.fetchval("SELECT traceparent FROM jobs")
+    _, trace_id, _, _ = traceparent.split("-")
+    assert trace_id == format(request.context.trace_id, "032x")
 
 
 async def test_completing_twice_queues_one_ingestion(

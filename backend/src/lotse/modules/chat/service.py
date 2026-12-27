@@ -21,10 +21,11 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from opentelemetry.trace import Span
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lotse.core import errors
+from lotse.core import errors, spans, tracing
 from lotse.core.auth import Principal
 from lotse.core.db import tenant_session_for
 from lotse.core.events import EventStreams
@@ -511,8 +512,27 @@ async def run_turn(
     """Answers the question and sends the answer, or an `error` event, on the turn's stream.
 
     Never raises, except when cancelled: a failure is the stream's last event, and no answer
-    is stored for it. Cancellation (shutdown) sends `error` too, then propagates.
+    is stored for it. Cancellation (shutdown) sends `error` too, then propagates. One
+    `chat.turn` span covers it, in the trace of the request that started it.
     """
+    attributes = {
+        tracing.TENANT_ID: str(principal.tenant_id),
+        tracing.THREAD_ID: str(thread_id),
+        tracing.MESSAGE_ID: str(question_id),
+    }
+    with spans.span("chat.turn", attributes) as turn_span:
+        await _run_turn(deps, principal, thread_id, question_id, question, trace_id, turn_span)
+
+
+async def _run_turn(
+    deps: TurnDeps,
+    principal: Principal,
+    thread_id: UUID,
+    question_id: UUID,
+    question: str,
+    trace_id: str | None,
+    turn_span: Span,
+) -> None:
     key = stream_key(question_id)
     started = time.monotonic()
     fields: dict[str, Any] = {
@@ -525,6 +545,7 @@ async def run_turn(
         async with asyncio.timeout(deps.config.turn_seconds):
             answered = await _answer(deps, principal, thread_id, question_id, question, trace_id)
     except asyncio.CancelledError:
+        spans.fail(turn_span, TurnInterrupted.code)
         await _send_error(deps.events, key, errors.problem_of(TurnInterrupted()), fields)
         raise
     except TimeoutError:
@@ -539,17 +560,21 @@ async def run_turn(
         problem = errors.problem_of(errors.AppError())
     duration_ms = round((time.monotonic() - started) * 1000)
     if problem is not None:
+        spans.fail(turn_span, problem["code"])
+        turn_span.set_attribute(tracing.OUTCOME, problem["code"])
         log.warning(
             "chat turn",
             extra={**fields, "outcome": problem["code"], "duration_ms": duration_ms},
         )
         await _send_error(deps.events, key, problem, fields)
         return
+    outcome = "answered" if answered.answer.abstained is None else "abstained"
+    turn_span.set_attribute(tracing.OUTCOME, outcome)
     log.info(
         "chat turn",
         extra={
             **fields,
-            "outcome": "answered" if answered.answer.abstained is None else "abstained",
+            "outcome": outcome,
             "answer_id": str(answered.message_id),
             "duration_ms": duration_ms,
         },

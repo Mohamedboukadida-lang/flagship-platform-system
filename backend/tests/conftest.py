@@ -22,6 +22,10 @@ from alembic import command
 from alembic.config import Config
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lotse.core import db
@@ -44,6 +48,21 @@ TEST_DB = "lotse_test"
 
 ISSUER = "http://issuer.test/realms/lotse"
 AUDIENCE = "lotse-api"
+
+
+# One tracer provider for the whole run, set before any app is built, so every test records
+# spans the same way whatever ran before it (OpenTelemetry sets the global provider once).
+SPANS = InMemorySpanExporter()
+_provider = TracerProvider()
+_provider.add_span_processor(SimpleSpanProcessor(SPANS))
+trace.set_tracer_provider(_provider)
+
+
+@pytest.fixture(autouse=True)
+def exported_spans() -> InMemorySpanExporter:
+    """The spans finished during this test, and only those."""
+    SPANS.clear()
+    return SPANS
 
 
 def dsn(user: str, password: str, database: str, driver: str = "postgresql") -> str:

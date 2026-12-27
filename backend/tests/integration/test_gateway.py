@@ -5,6 +5,7 @@ from decimal import Decimal
 import asyncpg
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lotse.llm.client import Message, TransientProviderError
@@ -70,7 +71,10 @@ async def test_a_call_writes_one_row_with_tokens_and_cost(
 
 
 async def test_a_job_call_has_no_user_and_the_row_names_the_fallback(
-    sessions: async_sessionmaker[AsyncSession], admin: asyncpg.Connection, world: World
+    sessions: async_sessionmaker[AsyncSession],
+    admin: asyncpg.Connection,
+    world: World,
+    exported_spans: InMemorySpanExporter,
 ) -> None:
     chat = FakeChatClient(replies=[TransientProviderError("down")] * 3)
     spare = FakeChatClient(replies=["Fourteen days."])
@@ -82,7 +86,9 @@ async def test_a_job_call_has_no_user_and_the_row_names_the_fallback(
     assert (row["tenant_id"], row["user_id"]) == (world.tenant_b, None)
     assert row["model"] == "llama3.1:8b"
     assert row["cost_usd"] == Decimal(0)
-    assert row["trace_id"] is None
+    # Outside a request the call's own span starts the trace.
+    [call_span] = [s for s in exported_spans.get_finished_spans() if s.name == "llm.complete"]
+    assert row["trace_id"] == format(call_span.context.trace_id, "032x")
 
 
 async def test_failed_calls_write_no_row(

@@ -5,8 +5,12 @@ import logging
 from decimal import Decimal
 
 import pytest
+from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 from pydantic import ValidationError
 
+from lotse.core import tracing
 from lotse.core.ids import new_id
 from lotse.llm.breaker import CircuitBreaker
 from lotse.llm.client import (
@@ -408,7 +412,9 @@ async def test_gateway_uses_the_requested_tier() -> None:
     assert local.calls[0].model == "small"
 
 
-async def test_gateway_writes_one_ledger_row_with_tokens_and_cost() -> None:
+async def test_gateway_writes_one_ledger_row_with_tokens_and_cost(
+    exported_spans: InMemorySpanExporter,
+) -> None:
     rig = Rig(FakeChatClient(replies=["fourteen days of leave"]))
     await rig.gateway.complete(CTX, request(prompt_hash=HASH))
     [entry] = rig.ledger.entries
@@ -418,7 +424,9 @@ async def test_gateway_writes_one_ledger_row_with_tokens_and_cost() -> None:
     assert entry.cost_usd == Decimal("0.000001")  # (4*0.1 + 4*0.2) / 1e6 = 1.2e-6
     assert entry.prompt_hash == HASH
     assert entry.latency_ms == 0
-    assert entry.trace_id is None  # no span outside a request
+    [call_span] = exported_spans.get_finished_spans()  # the call's own span
+    assert call_span.name == "llm.complete"
+    assert entry.trace_id == format(call_span.context.trace_id, "032x")
 
 
 async def test_gateway_latency_covers_retries() -> None:
@@ -569,3 +577,71 @@ async def test_gateway_logs_ids_and_counts_not_content(caplog: pytest.LogCapture
 def test_request_validation(field: str, value: object) -> None:
     with pytest.raises(ValidationError):
         request(**{field: value})
+
+
+# The call's span
+
+
+def one_span(exported: InMemorySpanExporter) -> ReadableSpan:
+    [done] = [s for s in exported.get_finished_spans() if s.name == "llm.complete"]
+    return done
+
+
+async def test_a_call_span_names_the_model_tokens_and_cost(
+    exported_spans: InMemorySpanExporter,
+) -> None:
+    rig = Rig(FakeChatClient(replies=["fourteen days of leave"]))
+    await rig.gateway.complete(CTX, request(prompt_hash=HASH))
+    done = one_span(exported_spans)
+    assert dict(done.attributes or {}) == {
+        tracing.TENANT_ID: str(TENANT),
+        tracing.PURPOSE: "rag.answer",
+        tracing.ROUTE_TIER: "strong",
+        tracing.PROMPT_HASH: HASH,
+        tracing.GEN_AI_OPERATION: "chat",
+        tracing.GEN_AI_PROVIDER: "local",
+        tracing.GEN_AI_REQUEST_MODEL: "small",
+        tracing.GEN_AI_INPUT_TOKENS: 4,
+        tracing.GEN_AI_OUTPUT_TOKENS: 4,
+        tracing.COST_USD: 0.000001,
+    }
+    assert done.events == ()
+
+
+async def test_a_fallback_is_an_event_on_the_call_span(
+    exported_spans: InMemorySpanExporter,
+) -> None:
+    rig = Rig(FakeChatClient(replies=[transient()] * 3), FakeChatClient(replies=["ok"]))
+    await rig.gateway.complete(CTX, request())
+    done = one_span(exported_spans)
+    assert [(e.name, dict(e.attributes or {})) for e in done.events] == [
+        (
+            "llm.target_failed",
+            {
+                tracing.GEN_AI_PROVIDER: "local",
+                tracing.GEN_AI_REQUEST_MODEL: "small",
+                "error.type": "TransientProviderError",
+            },
+        )
+    ]
+    assert done.attributes is not None
+    assert done.attributes[tracing.GEN_AI_REQUEST_MODEL] == "big"
+    assert done.status.status_code == StatusCode.UNSET
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [[transient()] * 3, [ProviderError("chat call answered 400: canary-text")]],
+    ids=["no target answered", "rejected"],
+)
+async def test_a_failed_call_span_is_a_provider_error_without_the_message(
+    exported_spans: InMemorySpanExporter, replies: list[object]
+) -> None:
+    rig = Rig(FakeChatClient(replies=replies))
+    with pytest.raises(ProviderError):
+        await rig.gateway.complete(CTX, request())
+    done = one_span(exported_spans)
+    assert done.attributes is not None
+    assert done.attributes[tracing.FAILURE_CODE] == "provider_error"
+    assert done.status.status_code == StatusCode.ERROR
+    assert "canary" not in str(done.to_json())

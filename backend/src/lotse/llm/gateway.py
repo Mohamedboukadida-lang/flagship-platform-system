@@ -14,11 +14,19 @@ from functools import partial
 from typing import Any
 from uuid import UUID
 
+from opentelemetry.trace import Span
 from pydantic import BaseModel, ConfigDict, Field
 
+from lotse.core import errors, spans, tracing
 from lotse.core.tracing import current_trace_id
 from lotse.llm.breaker import CircuitBreaker
-from lotse.llm.client import ChatClient, Completion, Message, TransientProviderError
+from lotse.llm.client import (
+    ChatClient,
+    Completion,
+    Message,
+    ProviderError,
+    TransientProviderError,
+)
 from lotse.llm.ledger import Ledger, LedgerEntry
 from lotse.llm.retry import retry_transient
 from lotse.llm.tiers import TierConfig, cost_usd
@@ -76,13 +84,34 @@ class Gateway:
         model would not fix the request.
 
         Raises TransientProviderError when no target answered; the caller may try later.
+        One `llm.complete` span covers the call, its retries and fallbacks.
         """
+        attributes = {
+            tracing.TENANT_ID: str(ctx.tenant_id),
+            tracing.PURPOSE: req.purpose,
+            tracing.ROUTE_TIER: req.tier,
+            tracing.PROMPT_HASH: req.prompt_hash,
+            tracing.GEN_AI_OPERATION: "chat",
+        }
+        with spans.span("llm.complete", attributes) as call_span:
+            try:
+                return await self._complete(ctx, req, call_span)
+            except ProviderError:
+                spans.fail(call_span, errors.ProviderError.code)
+                raise
+
+    async def _complete(self, ctx: CallContext, req: LLMRequest, call_span: Span) -> Completion:
         fields = {"tenant_id": str(ctx.tenant_id), "purpose": req.purpose, "tier": req.tier}
         last_error: TransientProviderError | None = None
         for target in self._tiers.chain(req.tier):
             target_fields = {**fields, "provider": target.provider, "model": target.model}
             breaker = self._breakers[target.provider]
+            target_event = {
+                tracing.GEN_AI_PROVIDER: target.provider,
+                tracing.GEN_AI_REQUEST_MODEL: target.model,
+            }
             if not breaker.allow():
+                call_span.add_event("llm.target_skipped", target_event)
                 log.warning("llm target skipped, circuit open", extra=target_fields)
                 continue
             call = partial(
@@ -99,6 +128,9 @@ class Gateway:
             except TransientProviderError as exc:
                 breaker.failure()
                 last_error = exc
+                call_span.add_event(
+                    "llm.target_failed", {**target_event, "error.type": type(exc).__name__}
+                )
                 log.warning("llm target failed", extra={**target_fields, "error": str(exc)})
                 continue
             except BaseException:
@@ -108,6 +140,14 @@ class Gateway:
 
             latency_ms = round((self._clock() - started) * 1000)
             cost = cost_usd(target, completion.usage)
+            call_span.set_attributes(
+                {
+                    **target_event,
+                    tracing.GEN_AI_INPUT_TOKENS: completion.usage.input_tokens,
+                    tracing.GEN_AI_OUTPUT_TOKENS: completion.usage.output_tokens,
+                    tracing.COST_USD: float(cost),
+                }
+            )
             await self._ledger.record(
                 LedgerEntry(
                     tenant_id=ctx.tenant_id,
