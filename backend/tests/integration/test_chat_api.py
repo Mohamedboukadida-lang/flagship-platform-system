@@ -19,7 +19,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import SpanKind
 from redis.asyncio import Redis
 
-from lotse.core import tracing
+from lotse.core import traces, tracing
 from lotse.core.idempotency import request_hash
 from lotse.core.ids import new_id
 from lotse.core.resources import Resources
@@ -31,6 +31,7 @@ from lotse.llm.ledger import SqlLedger
 from lotse.llm.tiers import TierConfig
 from lotse.main import create_app
 from lotse.modules.chat.service import ABSTENTION, stream_key
+from lotse.modules.traces.detectors import FailureCode, diagnose
 
 from ..conftest import REDIS_URL, FailingCommits, Jwks, World, make_settings
 from ..isolation.test_search import seed
@@ -715,3 +716,64 @@ async def test_a_failed_turn_marks_its_span_and_the_failing_step(
         if s.name in {"chat.turn", "rag.answer"}
     }
     assert codes == {"chat.turn": "model_output_invalid", "rag.answer": "model_output_invalid"}
+
+
+def diagnosed(done: list[ReadableSpan], *, not_helpful: bool = False) -> list[tuple[str, str]]:
+    """The failures the detectors find in a real turn's spans, stored as slice 2 stores them."""
+    rows = [row for row in map(traces.to_row, done) if row is not None]
+    names = {row.span_id: row.name for row in rows}
+    found = diagnose(rows, not_helpful=not_helpful).failures
+    return [(failure.code, names[failure.span_id]) for failure in found]
+
+
+@pytest.mark.parametrize(
+    ("replies", "expected"),
+    [
+        ([ProviderError("answered 400")], [(FailureCode.PROVIDER_ERROR, "llm.complete")]),
+        (["not json", "still not json"], [(FailureCode.SCHEMA_VIOLATION, "rag.answer")]),
+    ],
+    ids=["provider", "invalid-twice"],
+)
+async def test_the_detectors_find_where_a_real_turn_failed(
+    chat: Chat,
+    handbook: tuple[UUID, UUID],
+    exported_spans: InMemorySpanExporter,
+    replies: list[str | Exception],
+    expected: list[tuple[FailureCode, str]],
+) -> None:
+    chat.models.replies = list(replies)
+    await chat.ask(await chat.thread())
+    assert diagnosed(await finished(exported_spans, "chat.turn")) == expected
+
+
+async def test_the_detectors_find_a_real_retrieval_miss_and_a_wrong_answer(
+    chat: Chat, exported_spans: InMemorySpanExporter
+) -> None:
+    await chat.ask(await chat.thread())  # no documents: abstains with no candidates
+    done = await finished(exported_spans, "chat.turn")
+    assert diagnosed(done) == [(FailureCode.RETRIEVAL_MISS, "rag.rerank")]
+    assert diagnosed(done, not_helpful=True) == [
+        (FailureCode.RETRIEVAL_MISS, "rag.rerank"),
+        (FailureCode.WRONG_ANSWER, "chat.turn"),
+    ]
+
+
+UNCITED = answer_json(("Staff get two days per month.", ["S1"]), ("It doubles.", ["S9"]))
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [(GOOD, []), (UNCITED, [(FailureCode.UNSUPPORTED_CLAIM, "rag.citations")])],
+    ids=["good", "one-sentence-dropped"],
+)
+async def test_an_answered_real_turn_is_diagnosed_by_its_citations(
+    chat: Chat,
+    handbook: tuple[UUID, UUID],
+    exported_spans: InMemorySpanExporter,
+    reply: str,
+    expected: list[tuple[FailureCode, str]],
+) -> None:
+    chat.models.replies = [reply]
+    events = await chat.ask(await chat.thread())
+    assert (events[-1][1], events[-1][2]["abstained"]) == ("done", None)
+    assert diagnosed(await finished(exported_spans, "chat.turn")) == expected
