@@ -1,0 +1,114 @@
+name: eval-smoke
+
+# The RAG regression gate (spec section 13, ADR 0018): the 25 smoke cases against real models,
+# compared case by case with the baseline measured on this kind of runner.
+on:
+  push:
+    paths:
+      - "prompts/rag/**"
+      - "backend/src/lotse/modules/rag/**"
+      - "backend/src/lotse/llm/**"
+      - "backend/src/lotse/evals/**"
+      - "evals/**"
+      - "deploy/models/**"
+      - ".github/workflows/eval-smoke.yml"
+  pull_request:
+    paths:
+      - "prompts/rag/**"
+      - "backend/src/lotse/modules/rag/**"
+      - "backend/src/lotse/llm/**"
+      - "backend/src/lotse/evals/**"
+      - "evals/**"
+      - "deploy/models/**"
+      - ".github/workflows/eval-smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-smoke-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  BASELINE: evals/baselines/rag-smoke-ci.json
+  RUN: evals/.runs/rag-smoke
+
+jobs:
+  rag-smoke:
+    name: RAG smoke (25 cases against the CI baseline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      # The models take about 12 GB; the runner's preinstalled SDKs are not used here.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: make setup
+      - run: make models   # the reranker, pinned revision, checked by sha256
+      - name: Start Postgres, Redis and the object store
+        run: |
+          docker compose up -d --wait postgres redis objects
+          uv run python -m lotse.core.storage ensure-bucket
+      # The version the baselines ran (values.yaml). No calls to ollama.com; the context is
+      # long enough for six sources and the answer budget (evals/README.md).
+      - name: Start Ollama
+        run: |
+          docker run -d --name ollama --network host -v ollama:/root/.ollama \
+            -e OLLAMA_HOST=127.0.0.1:11434 -e OLLAMA_CONTEXT_LENGTH=8192 -e OLLAMA_NO_CLOUD=1 \
+            ollama/ollama:0.40.25
+          for _ in $(seq 60); do curl -fsS http://127.0.0.1:11434/api/version && exit 0; sleep 1; done
+          docker logs ollama; exit 1
+      - name: Pull the models (pinned by the digest of their weights)
+        run: python3 deploy/models/ollama_pull.py deploy/models/ollama.json
+      # Results of earlier runs, keyed by every input (data, settings, models, prompts): an
+      # unchanged case costs nothing. A branch reads its own and main's.
+      - uses: actions/cache/restore@v6
+        with:
+          path: evals/.cache/rag
+          key: rag-eval-${{ github.run_id }}
+          restore-keys: rag-eval-
+      - name: Run the smoke set
+        id: run
+        run: |
+          start=$(date +%s)
+          uv run python -m lotse.evals.rag --cases evals/suites/rag-smoke.json --modes hybrid_rerank
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+        env:
+          LOTSE_RERANK_MODEL_DIR: models/rerank
+      - uses: actions/cache/save@v6
+        if: always() && steps.run.outcome == 'success'
+        with:
+          path: evals/.cache/rag
+          key: rag-eval-${{ github.run_id }}
+      # Scores and settings only, never content. Commit it as the CI baseline to accept it.
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.run.outcome == 'success'
+        with:
+          name: rag-smoke
+          path: ${{ env.RUN }}/rag.json
+          retention-days: 30
+      - name: Compare with the CI baseline
+        run: |
+          set -o pipefail
+          if [ ! -f "$BASELINE" ]; then
+            {
+              echo "## RAG smoke: no baseline"
+              echo
+              echo "\`$BASELINE\` is missing. To accept this run as the baseline, commit the"
+              echo "\`rag-smoke\` artifact's \`rag.json\` there. No baseline is not a pass."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          uv run python -m lotse.evals.compare --run "$RUN/rag.json" --baseline "$BASELINE" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Time
+        if: always() && steps.run.outcome == 'success'
+        run: echo "The smoke set took ${{ steps.run.outputs.seconds }} s." >> "$GITHUB_STEP_SUMMARY"
+      - name: Ollama's log
+        if: failure()
+        run: docker logs --tail 40 ollama
