@@ -43,6 +43,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Terraform | `terraform fmt -check -recursive deploy/terraform`, then `validate` and `test` in `envs/demo` |
 | RAG baseline (needs `make up` and Ollama with the models in `evals/README.md`; hours without the cache) | `LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag` |
 | Check the faithfulness judge against hand labels (before changing its prompt or model) | `uv run python -m lotse.evals.judge_check` |
+| Print a demo tenant's promoted candidates as draft golden-set lines | `uv run python -m lotse.evals.candidates export --tenant acme` |
 
 CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, `make e2e`, gitleaks and `make audit`, the API and console image builds with their checks, and the Terraform and Helm checks (kubeconform included). A change is acceptable only when these pass.
 

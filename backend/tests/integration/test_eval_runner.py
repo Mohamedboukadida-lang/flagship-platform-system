@@ -127,6 +127,31 @@ def reply(messages: Sequence[Message]) -> str:
     )
 
 
+CONFIG = RunConfig(
+    history_turns=4, rewrite_seconds=3, rerank_keep=2, rerank_candidates=4, rerank_seconds=5
+)
+
+
+def make_deps(
+    sessions: async_sessionmaker[AsyncSession],
+    platform: db.PlatformDB,
+    objects: storage.ObjectStore,
+    chat: FakeChatClient,
+) -> Deps:
+    """The harness on fakes: real ingestion, storage and search; `chat` answers every tier."""
+    ledger = RecordingLedger()
+    return Deps(
+        sessions=sessions,
+        jobs=JobQueue(platform, "eval-test"),
+        objects=objects,
+        embeddings=Embeddings(FakeEmbeddingClient(), model="fake"),
+        gateway=Gateway({"ollama": chat}, TierConfig(DEFAULT_TIERS), ledger),
+        ledger=ledger,
+        prompts=Prompts.load(BACKEND.parent / "prompts", required=(*REQUIRED, JUDGE_PROMPT)),
+        reranker=FakeReranker(),
+    )
+
+
 async def test_the_harness_ingests_runs_every_mode_and_scores(
     tmp_path: Path,
     settings: Settings,
@@ -139,20 +164,8 @@ async def test_the_harness_ingests_runs_every_mode_and_scores(
     platform = await db.PlatformDB.connect(settings.platform_database_url)
     objects = storage.ObjectStore(storage.create_client(settings), settings.s3_bucket)
     await objects.ensure_bucket()
-    chat, ledger = FakeChatClient(default=reply), RecordingLedger()
-    deps = Deps(
-        sessions=sessions,
-        jobs=JobQueue(platform, "eval-test"),
-        objects=objects,
-        embeddings=Embeddings(FakeEmbeddingClient(), model="fake"),
-        gateway=Gateway({"ollama": chat}, TierConfig(DEFAULT_TIERS), ledger),
-        ledger=ledger,
-        prompts=Prompts.load(BACKEND.parent / "prompts", required=(*REQUIRED, JUDGE_PROMPT)),
-        reranker=FakeReranker(),
-    )
-    config = RunConfig(
-        history_turns=4, rewrite_seconds=3, rerank_keep=2, rerank_candidates=4, rerank_seconds=5
-    )
+    chat = FakeChatClient(default=reply)
+    deps, config = make_deps(sessions, platform, objects, chat), CONFIG
     records = {}
     try:
         principals = {}

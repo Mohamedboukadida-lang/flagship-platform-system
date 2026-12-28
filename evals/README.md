@@ -56,3 +56,11 @@ It prints accuracy, the share of supported sentences kept and of unsupported one
 ## Adding a case
 
 Add a line to the tenant's `.jsonl`. Evidence strings must appear word for word (case and spacing aside) in that tenant's corpus; the loader refuses the file otherwise. Keep each string specific enough that it does not occur in an unrelated section.
+
+A failed chat turn of a demo tenant can be promoted to a candidate from its trace (`POST /v1/traces/{trace_id}/promote`). To turn the candidates into lines:
+
+```bash
+uv run python -m lotse.evals.candidates export --tenant acme >> /tmp/acme-candidates.jsonl
+```
+
+Each line is a draft: its evidence is the whole text of each cited passage, its split `dev`, and a turn that failed before answering becomes `unanswerable`. Shorten the evidence to the fact that answers the question, check the kind and the split, then append the line to `acme.jsonl`. Candidates already in the file are skipped; notes on each go to stderr. Only tenants with a corpus here can be exported: a real tenant's candidates hold its content and stay in its database.
