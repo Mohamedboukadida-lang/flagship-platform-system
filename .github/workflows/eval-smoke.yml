@@ -2,6 +2,7 @@ name: eval-smoke
 
 # The RAG regression gate (spec section 13, ADR 0018): the 25 smoke cases against real models,
 # compared case by case with the baseline measured on this kind of runner.
+# Test branch only: m4-gate with this comment, to run the gate on a fresh runner.
 on:
   push:
     paths:
