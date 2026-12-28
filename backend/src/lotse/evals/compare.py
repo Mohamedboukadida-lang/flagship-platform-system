@@ -251,6 +251,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             "\nThe dataset changed between the baseline and this run; cases are paired by "
             "id, so an edited case compares different questions.\n"
         )
+    if baseline["meta"].get("machine") != run["meta"].get("machine"):
+        report += (
+            f"\nThe baseline ran on {baseline['meta'].get('machine')}, this run on "
+            f"{run['meta'].get('machine')}; a changed case can differ by machine alone.\n"
+        )
     sys.stdout.write(report)
     raise SystemExit(0 if result.passed else 1)
 

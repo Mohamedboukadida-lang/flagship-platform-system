@@ -187,3 +187,16 @@ def test_the_rule_needs_four_worse_cases_whatever_the_drop(worse: int, passes: b
     # of zero, so the interval's upper end stays at zero until four of 25 are worse.
     run = [0.0 if n < worse else f for n, f in enumerate(BASE)]
     assert compare.compare(scores(BASE), scores(run), CASES).passed is passes
+
+
+def test_a_run_on_another_machine_is_noted_but_not_failed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    baseline = REPO / "evals" / "baselines" / "rag.json"
+    other = json.loads(baseline.read_text())
+    other["meta"]["machine"] = "4 CPUs, x86_64, Another CPU"
+    (tmp_path / "rag.json").write_text(json.dumps(other))
+    with pytest.raises(SystemExit) as result:
+        compare.main(["--baseline", str(baseline), "--run", str(tmp_path / "rag.json")])
+    assert result.value.code == 0
+    assert "this run on 4 CPUs, x86_64, Another CPU" in capsys.readouterr().out

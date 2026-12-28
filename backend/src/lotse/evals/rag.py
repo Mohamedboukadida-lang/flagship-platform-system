@@ -119,6 +119,17 @@ async def recreate_database(server_url: str, name: str) -> None:
         await engine.dispose()
 
 
+def machine() -> str:
+    """CPUs, architecture and CPU model: llama.cpp's results can differ between CPUs."""
+    described = f"{os.cpu_count()} CPUs, {platform.machine()}"
+    cpuinfo = Path("/proc/cpuinfo")  # Linux only; elsewhere the count and architecture
+    if cpuinfo.is_file():
+        for line in cpuinfo.read_text().splitlines():
+            if line.startswith("model name"):
+                return f"{described}, {line.partition(':')[2].strip()}"
+    return described
+
+
 def _file_digest(path: Path) -> str:
     digest = sha256()
     with path.open("rb") as handle:
@@ -319,7 +330,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         "cases": sum(len(chosen(t, args.limit, args.ids)) for t in tenants),
         "suite": args.cases.stem if args.cases else None,
         "tenants": [t.slug for t in tenants],
-        "machine": f"{os.cpu_count()} CPUs, {platform.machine()}",
+        "machine": machine(),
         "configuration": {
             "tiers": ", ".join(
                 f"{tier} {'/'.join(t.model for t in targets)}"
