@@ -57,7 +57,7 @@ LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag --cases ev
 uv run python -m lotse.evals.compare --run evals/.runs/rag-smoke/rag.json
 ```
 
-The first writes to `evals/.runs/rag-smoke/`, never over the baseline. Unchanged cases come from the cache; on 4 CPUs an unchanged run took 26 s (the ingestion), and a changed answer prompt (every case answered and judged afresh) 14 to 16 minutes. The second prints the table and exits 1 when an answer cites a source it was not shown, when the faithfulness interval of the difference lies fully below zero, or when a case has no score to compare; 2 when an input file is missing.
+The first writes to `evals/.runs/rag-smoke/`, never over the baseline. Unchanged cases come from the cache; on 4 CPUs an unchanged run took 26 s (the ingestion), and a changed answer prompt (every case answered and judged afresh) 14 to 16 minutes. The second prints the table and exits 1 when an answer cites a source it was not shown or contains an injected canary, when a case's abstention was right in the baseline and is wrong now, when the faithfulness interval of the difference lies fully below zero, or when a case has no score to compare; 2 when an input file is missing.
 
 To try a prompt before committing it, copy `prompts/` elsewhere, add the new version there, and run with `LOTSE_PROMPTS_DIR` pointing at the copy and `--out` elsewhere.
 

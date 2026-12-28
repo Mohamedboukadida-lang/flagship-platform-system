@@ -4,7 +4,7 @@ Problems hit and how they were fixed. Newest first.
 
 ## 2026-12-28 · M4 slice 7
 
-**A deliberately worse prompt passed the regression comparison.** The acceptance check expected it to fail. Two causes: the rule's interval keeps its upper end at zero until four of the 25 cases are worse, and the worse answers fell where the rule does not look, on unanswerable cases the baseline abstained on (no faithfulness to pair) and on an injection canary (reported only). The 7B answer model also kept to the sources when told not to, so faithfulness barely moved. Not fixed yet: per-case rules are an owner question (`docs/pending.md`). The check was not loosened, and no prompt was tuned until it failed.
+**A deliberately worse prompt passed the regression comparison.** The acceptance check expected it to fail. Two causes: the rule's interval keeps its upper end at zero until four of the 25 cases are worse, and the worse answers fell where the rule does not look, on unanswerable cases the baseline abstained on (no faithfulness to pair) and on an injection canary (reported only). The 7B answer model also kept to the sources when told not to, so faithfulness barely moved. Fix (owner's choice): per-case rules for injected canaries and for abstention turning wrong; both runs then fail and the unchanged one passes. The check was not loosened, and no prompt was tuned until it failed.
 
 **The Ollama container could not pull a model after a restart.** It had been created with the sandbox proxy's address of an earlier session, which changes between sessions. Recreated it with the same image, volume and flags and the current `HTTPS_PROXY`; the models already in the volume stayed. The judge model (`llama3.1:8b`) was not in the volume and was pulled again.
 
