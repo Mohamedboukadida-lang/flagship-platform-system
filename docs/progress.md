@@ -40,7 +40,16 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
     Fixed costs per job: freeing disk 2.4 min, the model pulls about 1 min.
   - The CI baseline and the build machine's differ in one case, acme-056: in the CI baseline its query rewrite hit the 3.0 s budget and fell back to the raw follow-up question, so retrieval missed it. The fresh run did not time out (0.7 s) and got it right, which passed as an improvement. Three local runs of acme-056 alone with empty caches gave the same query and sources each time. Owner question in `docs/pending.md`.
-- Next: the owner's answer on the rewrite budget in CI, then merge; then slice 9 (nightly full suite).
+  - Owner decision: the gate's run step gets a 30 s rewrite budget (ADR 0018). The CI baseline was measured again with it (EPYC 7763, no rewrite fallback, slowest rewrite 2.7 s). Then, on the new baseline:
+
+    | Branch | Runner CPU | Smoke set | Job | Result |
+    | --- | --- | --- | --- | --- |
+    | `m4-gate`, cached | EPYC 7763 | 20 s | 6 min 11 s | **passed** |
+    | `m4-gate-same`, no cache | EPYC 9V45 | 11 min 29 s | 15 min 58 s | **failed**: acme-056 |
+    | `m4-gate-worse` | Xeon 6975P-C | 24 min 15 s | 27 min 58 s | **failed**: acme-070, globex-072, globex-080 |
+
+  - On the EPYC 9V45 the 3B model wrote a different rewrite for acme-056, which the pipeline rejected as unusable (6.2 s), so the answer abstained. No timeout this time: the `ubuntu-24.04` pool mixes CPU models (three seen in eight runs), and llama.cpp generates differently on them. The exit gate's "unchanged branch passes" therefore holds only on the baseline's CPU.
+- Not merged. Next: the owner's decision on the runner CPU (`docs/pending.md`), then merge; then slice 9 (nightly full suite).
 
 ### 2026-12-28 · M4 slice 7 (regression comparison)
 

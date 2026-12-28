@@ -8,6 +8,8 @@ Problems hit and how they were fixed. Newest first.
 
 **The same tree gave different answers on two runs of the same runner type.** acme-056's query rewrite took over its 3.0 s budget on one runner and fell back to the raw follow-up question, which retrieval missed; on the other it took 0.7 s. Not a model or index difference: three local runs with empty caches matched. Open: whether the gate should run with a longer rewrite budget (`docs/pending.md`).
 
+**The 30 s budget fixed the timeout but not the flip.** On a runner with an AMD EPYC 9V45 (the baseline's has an EPYC 7763) the 3B model wrote a different rewrite for acme-056, the pipeline rejected it as unusable, and the gate failed an unchanged branch. GitHub's standard runners are not one CPU model: three appeared in eight runs. Open in `docs/pending.md`.
+
 **actionlint was given a wrong path once,** so a workflow commit was pushed before its lint ran. It passed when run afterwards.
 
 ## 2026-12-28 · M4 slice 7
