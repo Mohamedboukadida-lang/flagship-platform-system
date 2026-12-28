@@ -2,6 +2,10 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-28 · M4 slice 5
+
+**Two schemas named `PassageOut` broke the console's types.** The candidate's passage schema in `modules/traces/schemas.py` took the name of the documents module's `PassageOut`. FastAPI then gives both long names made from their module paths in the OpenAPI document, so `components["schemas"]["PassageOut"]` in `console/src/api/types.ts` no longer existed and the console type check failed. Fix: the new schema is `CandidatePassage`. A schema name must be unique across modules, not only within one.
+
 ## 2026-12-27 · M4 slice 3
 
 **A provider error was found twice.** The rule took the origin of a failure code to be a span with the code and no child with it. On a real turn, `rag.answer` sits between the failed `llm.complete` and `chat.turn` without the code: the gateway's own exception is not an `AppError`, so that span records only its type. `chat.turn` then counted as a second origin. Fix: no descendant with the code, not no child. The fixture test caught it, and an integration test on a real failed turn checks it.

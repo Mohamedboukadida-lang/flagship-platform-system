@@ -10,7 +10,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
-| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 to 4 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
+| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 to 5 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
@@ -19,6 +19,21 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-28 · M4 slice 5 (promote to test case)
+
+- `POST /v1/traces/{trace_id}/promote` (new permission `traces:promote`, admins only) stores a chat turn's trace as a candidate test case: the question, the passages its answer cited (text copied, in citation order), the failure code (the first one found, or one chosen among the trace's own), and a note. 201 for a new candidate, 200 with the stored one when the trace was promoted before; 409 when the trace has no failure, the chosen code is not in it, it is not a chat turn, or its question is gone.
+- Migration 0011: `eval_candidates`, one row per tenant and trace, forced RLS with `tenant_isolation`; the app role may read and insert only. Removing the author keeps the candidate without one; deleting the tenant deletes it.
+- The chat service gives the question and the cited passages (`turn_case`); the passage text comes from the documents service, so a passage the caller may not read, or one re-ingested away, is left out.
+- `python -m lotse.evals.candidates export --tenant acme` prints a tenant's candidates as draft golden-set lines, only for a tenant with a synthetic corpus in `evals/datasets/rag/`. Cited passages still in the corpus become evidence; a turn with none becomes `unanswerable`. Candidates already in the golden set are skipped. Notes go to stderr.
+- `console/openapi.json` and `console/src/api/schema.d.ts` regenerated.
+- Verified:
+  - `make check` 475 passed; `make test-int` 341 passed, 7 skipped; `make console-check` 107 passed and built; `make e2e` passed; gitleaks clean; migration 0011 down and up on a throwaway database; the export run against the local database (no candidates yet, exit 0) and refused for `tenant-a` (exit 2).
+  - 9 promote API tests: the candidate field by field with passages in citation order; promoting twice gives one row and the same body (200); a chosen failure the trace lacks (409) and one it has; a failed turn with no passages; a re-ingested passage left out; a healthy trace, a non-chat trace and a vanished question (409 each); another tenant's trace 404; a member 403; a long note 422; reading traces is not enough to promote.
+  - 6 isolation tests: each tenant reads only its own; no write into another tenant; the same trace id in two tenants, one per tenant; the app role cannot update or delete; the candidate outlives its author but not its tenant.
+  - 4 export tests: three candidates export as a factoid, an unanswerable case and a skip (another tenant's is not read); the lines load with the golden-set loader, a second export adds nothing, and the factoid runs in the harness on fakes with recall 1.0; `tenant-a`, `..` and `corpus` are refused.
+  - With both promote permission checks removed, the permission test failed; with one removed it passed (see `docs/pending.md`). Restored.
+- Next: slice 6 (forensics page).
 
 ### 2026-12-27 · M4 slice 4 (traces API)
 
