@@ -10,4 +10,7 @@ export const queryKeys = {
   messages: (tenant: string, thread: string) =>
     ["tenant", tenant, "threads", thread, "messages"] as const,
   passage: (tenant: string, chunk: string) => ["tenant", tenant, "passages", chunk] as const,
+  traces: (tenant: string, filters: Record<string, string>) =>
+    ["tenant", tenant, "traces", filters] as const,
+  trace: (tenant: string, trace: string) => ["tenant", tenant, "trace", trace] as const,
 };

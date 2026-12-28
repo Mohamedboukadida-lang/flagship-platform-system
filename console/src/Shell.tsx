@@ -18,6 +18,9 @@ export function Shell() {
           <RequirePermission permission="documents:read">
             <NavLink to="/documents">Documents</NavLink>
           </RequirePermission>
+          <RequirePermission permission="traces:read">
+            <NavLink to="/traces">Traces</NavLink>
+          </RequirePermission>
         </nav>
         {tenants.length > 1 ? (
           <label>

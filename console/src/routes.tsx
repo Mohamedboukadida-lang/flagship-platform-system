@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router";
 import { RequirePermission } from "./auth/RequirePermission";
 import { ChatPage } from "./features/chat";
 import { DocumentsPage } from "./features/documents";
+import { TracesPage } from "./features/traces";
 import { Shell } from "./Shell";
 
 function NotAllowed() {
@@ -36,6 +37,14 @@ export function AppRoutes() {
           element={
             <RequirePermission permission="documents:read" fallback={<NotAllowed />}>
               <DocumentsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="traces/:traceId?"
+          element={
+            <RequirePermission permission="traces:read" fallback={<NotAllowed />}>
+              <TracesPage />
             </RequirePermission>
           }
         />
