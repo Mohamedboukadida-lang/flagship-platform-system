@@ -244,10 +244,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/traces/{trace_id}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote
+         * @description A failed chat turn as a candidate test case: its question, the passages its answer
+         *     cited, the failure and a note. The candidate stays in the database (a real tenant's
+         *     trace holds its content). Promoting the same trace again returns its candidate.
+         */
+        post: operations["promote_v1_traces__trace_id__promote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** CandidateOut */
+        CandidateOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Trace Id */
+            trace_id: string;
+            failure: components["schemas"]["FailureCode"];
+            /** Question */
+            question: string;
+            /** Passages */
+            passages: components["schemas"]["CandidatePassage"][];
+            /** Note */
+            note: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** CandidatePassage */
+        CandidatePassage: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /**
+             * Chunk Id
+             * Format: uuid
+             */
+            chunk_id: string;
+            /** Text */
+            text: string;
+        };
         /** CitationOut */
         CitationOut: {
             /** Sentence */
@@ -456,6 +515,15 @@ export interface components {
             version: number;
             /** Current */
             current: boolean;
+        };
+        /** PromoteIn */
+        PromoteIn: {
+            failure?: components["schemas"]["FailureCode"] | null;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
         };
         /** SpanEventOut */
         SpanEventOut: {
@@ -1218,6 +1286,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TraceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_v1_traces__trace_id__promote_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant"?: string | null;
+            };
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoteIn"];
+            };
+        };
+        responses: {
+            /** @description Promoted before: that candidate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateOut"];
                 };
             };
             /** @description Validation Error */

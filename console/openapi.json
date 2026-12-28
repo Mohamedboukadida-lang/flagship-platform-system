@@ -1174,10 +1174,168 @@
           }
         }
       }
+    },
+    "/v1/traces/{trace_id}/promote": {
+      "post": {
+        "tags": [
+          "traces"
+        ],
+        "summary": "Promote",
+        "description": "A failed chat turn as a candidate test case: its question, the passages its answer\ncited, the failure and a note. The candidate stays in the database (a real tenant's\ntrace holds its content). Promoting the same trace again returns its candidate.",
+        "operationId": "promote_v1_traces__trace_id__promote_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "trace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Trace Id"
+            }
+          },
+          {
+            "name": "X-Tenant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateOut"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Promoted before: that candidate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "CandidateOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "trace_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Trace Id"
+          },
+          "failure": {
+            "$ref": "#/components/schemas/FailureCode"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/CandidatePassage"
+            },
+            "type": "array",
+            "title": "Passages"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "trace_id",
+          "failure",
+          "question",
+          "passages",
+          "note",
+          "created_at"
+        ],
+        "title": "CandidateOut"
+      },
+      "CandidatePassage": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "chunk_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Chunk Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "chunk_id",
+          "text"
+        ],
+        "title": "CandidatePassage"
+      },
       "CitationOut": {
         "properties": {
           "sentence": {
@@ -1675,6 +1833,28 @@
         ],
         "title": "PassageOut",
         "description": "The text a citation points at, for the console's citation popover."
+      },
+      "PromoteIn": {
+        "properties": {
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "PromoteIn"
       },
       "SpanEventOut": {
         "properties": {

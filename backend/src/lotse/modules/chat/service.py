@@ -321,6 +321,55 @@ async def traces_rated_down(
     return {r.trace_id for r in rows}
 
 
+@dataclass(frozen=True, slots=True)
+class CitedPassage:
+    document_id: UUID
+    chunk_id: UUID
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class TurnCase:
+    question: str
+    passages: tuple[CitedPassage, ...]  # in citation order, each chunk once
+
+
+async def turn_case(
+    session: AsyncSession, principal: Principal, trace_id: str, question_id: UUID
+) -> TurnCase:
+    """A turn's question and the passages its answer cited, for a candidate test case (M4).
+    Any member's turn, hence its permission. A failed turn stored no answer, so it has no
+    passages; a passage whose chunk was re-ingested away is left out."""
+    principal.require("traces:promote")
+    question = (
+        await session.execute(
+            text("SELECT content FROM messages WHERE id = :id AND role = 'user'"),
+            {"id": question_id},
+        )
+    ).scalar_one_or_none()
+    if question is None:
+        raise errors.NotFound(f"question {question_id} not found")
+    cited = (
+        await session.execute(
+            text(
+                "SELECT c.document_id, c.chunk_id, min(c.sentence_idx) AS first FROM citations c "
+                "JOIN messages m ON m.tenant_id = c.tenant_id AND m.id = c.message_id "
+                "WHERE m.trace_id = :trace AND m.role = 'assistant' "
+                "GROUP BY c.document_id, c.chunk_id ORDER BY first, c.chunk_id"
+            ),
+            {"trace": trace_id},
+        )
+    ).all()
+    passages = []
+    for c in cited:
+        try:
+            passage = await documents.get_passage(session, principal, c.document_id, c.chunk_id)
+        except errors.NotFound:
+            continue
+        passages.append(CitedPassage(c.document_id, c.chunk_id, passage.content))
+    return TurnCase(question, tuple(passages))
+
+
 # The turn.
 
 

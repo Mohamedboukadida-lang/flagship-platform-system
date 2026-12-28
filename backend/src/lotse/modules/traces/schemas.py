@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -64,3 +65,25 @@ class TracePage(BaseModel):
 class TraceOut(TraceSummary):
     spans: list[SpanOut]  # by start time
     truncated: bool  # the trace has more spans than one response holds; counts cover these
+
+
+class PromoteIn(BaseModel):
+    # One of the trace's failures; by default its first.
+    failure: FailureCode | None = None
+    note: Annotated[str, Field(max_length=2000)] = ""
+
+
+class CandidatePassage(BaseModel):
+    document_id: UUID
+    chunk_id: UUID
+    text: str  # as it was when promoted
+
+
+class CandidateOut(BaseModel):
+    id: UUID
+    trace_id: TraceId
+    failure: FailureCode
+    question: str
+    passages: list[CandidatePassage]  # what the answer cited; none for a turn that failed
+    note: str
+    created_at: datetime

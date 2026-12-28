@@ -12,17 +12,21 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lotse.core import errors, tracing
 from lotse.core.auth import Principal
+from lotse.core.ids import new_id
 from lotse.core.traces import SpanRow
 from lotse.modules.chat import service as chat
 from lotse.modules.traces.detectors import Diagnosis, FailureCode, diagnose
 from lotse.modules.traces.schemas import (
+    CandidateOut,
     FailureOut,
+    PromoteIn,
     SpanOut,
     TraceOut,
     TracePage,
@@ -30,6 +34,7 @@ from lotse.modules.traces.schemas import (
 )
 
 PERMISSION = "traces:read"
+PROMOTE = "traces:promote"
 MAX_SPANS = 2000  # per trace and response; an ingest of a large file can have more
 BATCH = 100  # traces read at a time while filtering by failure code
 SCAN = 500  # traces looked at per request while filtering by failure code
@@ -269,4 +274,93 @@ async def get_trace(
     ]
     return TraceOut.model_validate(
         {**summary.model_dump(), "spans": spans, "truncated": read.truncated}
+    )
+
+
+async def promote(
+    session: AsyncSession,
+    principal: Principal,
+    trace_id: str,
+    body: PromoteIn,
+    *,
+    threshold: float | None,
+) -> tuple[CandidateOut, bool]:
+    """A failed chat turn's trace as a candidate test case, and whether it is new. Promoting
+    a trace again returns its candidate unchanged."""
+    principal.require(PROMOTE)
+    read = (await _read(session, principal, [trace_id], threshold)).get(trace_id)
+    if read is None:
+        raise errors.NotFound("trace not found")
+    found = [f.code for f in read.diagnosis.failures]
+    if not found:
+        raise errors.Conflict("trace has no failure", public_detail="The trace has no failure")
+    if body.failure is not None and body.failure not in found:
+        raise errors.Conflict(
+            "failure not in trace", public_detail=f"The trace has no {body.failure} failure"
+        )
+    turn = next((s for s in read.spans if s.name == "chat.turn"), None)
+    question = turn.attributes.get(tracing.MESSAGE_ID) if turn else None
+    if not isinstance(question, str):
+        raise errors.Conflict(
+            "trace has no chat turn", public_detail="Only a chat turn can become a test case"
+        )
+    existing = await _candidate(session, trace_id)
+    if existing is not None:
+        return existing, False
+    try:
+        case = await chat.turn_case(session, principal, trace_id, UUID(question))
+    except errors.NotFound:
+        raise errors.Conflict(
+            "question gone", public_detail="The question is no longer stored"
+        ) from None
+    passages = [
+        {"document_id": str(p.document_id), "chunk_id": str(p.chunk_id), "text": p.text}
+        for p in case.passages
+    ]
+    inserted = await session.execute(
+        text(
+            "INSERT INTO eval_candidates (id, tenant_id, trace_id, failure_code, question, "
+            "passages, note, created_by) "
+            "VALUES (:id, :tenant, :trace, :failure, :question, CAST(:passages AS jsonb), :note, "
+            ":user) ON CONFLICT (tenant_id, trace_id) DO NOTHING RETURNING id"
+        ),
+        {
+            "id": new_id(),
+            "tenant": principal.tenant_id,
+            "trace": trace_id,
+            "failure": body.failure or found[0],
+            "question": case.question,
+            "passages": json.dumps(passages),
+            "note": body.note,
+            "user": principal.user_id,
+        },
+    )
+    # Nothing returned: a concurrent promotion of the same trace stored it first.
+    created = inserted.one_or_none() is not None
+    stored = await _candidate(session, trace_id)
+    if stored is None:
+        raise errors.AppError("candidate not stored")
+    return stored, created
+
+
+async def _candidate(session: AsyncSession, trace_id: str) -> CandidateOut | None:
+    row = (
+        await session.execute(
+            text(
+                "SELECT id, trace_id, failure_code, question, passages::text AS passages, note, "
+                "created_at FROM eval_candidates WHERE trace_id = :trace"
+            ),
+            {"trace": trace_id},
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return CandidateOut(
+        id=row.id,
+        trace_id=row.trace_id,
+        failure=row.failure_code,
+        question=row.question,
+        passages=json.loads(row.passages),
+        note=row.note,
+        created_at=row.created_at,
     )

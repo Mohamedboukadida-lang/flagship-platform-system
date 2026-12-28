@@ -7,14 +7,14 @@ console page that refreshes its list, would otherwise fill the list with its own
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
 from lotse.core import db
 from lotse.core.auth import Principal, get_principal
 from lotse.core.resources import Resources
 from lotse.modules.traces import service
 from lotse.modules.traces.detectors import FailureCode
-from lotse.modules.traces.schemas import TraceOut, TracePage
+from lotse.modules.traces.schemas import CandidateOut, PromoteIn, TraceOut, TracePage
 
 router = APIRouter(tags=["traces"])
 
@@ -52,12 +52,37 @@ async def list_traces(
     )
 
 
+TraceIdPath = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
+
+
 @router.get("/traces/{trace_id}", response_model=TraceOut)
 async def get_trace(
-    principal: PrincipalDep,
-    session: SessionDep,
-    threshold: ThresholdDep,
-    trace_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")],
+    principal: PrincipalDep, session: SessionDep, threshold: ThresholdDep, trace_id: TraceIdPath
 ) -> TraceOut:
     """One trace: its spans with tokens, cost and failure codes, and the first failing span."""
     return await service.get_trace(session, principal, trace_id, threshold=threshold)
+
+
+@router.post(
+    "/traces/{trace_id}/promote",
+    response_model=CandidateOut,
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"model": CandidateOut, "description": "Promoted before: that candidate"}},
+)
+async def promote(
+    body: PromoteIn,
+    response: Response,
+    principal: PrincipalDep,
+    session: SessionDep,
+    threshold: ThresholdDep,
+    trace_id: TraceIdPath,
+) -> CandidateOut:
+    """A failed chat turn as a candidate test case: its question, the passages its answer
+    cited, the failure and a note. The candidate stays in the database (a real tenant's
+    trace holds its content). Promoting the same trace again returns its candidate."""
+    candidate, created = await service.promote(
+        session, principal, trace_id, body, threshold=threshold
+    )
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return candidate

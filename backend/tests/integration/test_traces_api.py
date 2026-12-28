@@ -75,6 +75,7 @@ class Store:
         abstained: str | None = None,
         top_score: float = 4.0,
         provider_error: bool = False,
+        question: UUID | None = None,
     ) -> dict[str, str]:
         """A chat turn's tree: request, turn, rerank, answer, model call, citation check."""
         ids = {"request": await self.span(tenant, trace, REQUEST, at=at, duration_ms=30)}
@@ -86,6 +87,7 @@ class Store:
             start_ms=20,
             duration_ms=900,
             failure_code="provider_error" if provider_error else None,
+            attributes={tracing.MESSAGE_ID: str(question)} if question else {},
             at=at,
         )
         ids["rerank"] = await self.span(
