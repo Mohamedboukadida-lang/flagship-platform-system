@@ -2,6 +2,10 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-28 · M4 slice 6
+
+**Building the console image failed with "npm error Exit handler never called!".** The message blames npm itself, but the cause was the sandbox's TLS-re-signing proxy, as in the M3 slice 6 entry below: the build was run with the committed Dockerfile instead of the scratch copy that adds the proxy's certificate. With the scratch copy it built. CI is not affected.
+
 ## 2026-12-28 · M4 slice 5
 
 **Two schemas named `PassageOut` broke the console's types.** The candidate's passage schema in `modules/traces/schemas.py` took the name of the documents module's `PassageOut`. FastAPI then gives both long names made from their module paths in the OpenAPI document, so `components["schemas"]["PassageOut"]` in `console/src/api/types.ts` no longer existed and the console type check failed. Fix: the new schema is `CandidatePassage`. A schema name must be unique across modules, not only within one.

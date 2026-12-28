@@ -10,7 +10,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
-| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 to 5 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
+| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 to 6 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
@@ -19,6 +19,18 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-28 · M4 slice 6 (forensics page)
+
+- Console page `/traces/:traceId?` for holders of `traces:read` (admins), with a "Traces" link in the main navigation.
+- The list: start, root span name, model-call purposes, duration, span count, tokens, cost and failure badges, newest first, with "Load more" and "Refresh". Filters (failure code, model call, from and to days) live in the address and go to `GET /v1/traces`; an empty page from a failure search that has a cursor offers "Search older traces" instead of "no results".
+- One trace: its summary, where to look first, a span waterfall in tree order (bars by offset and duration, tokens and cost per span, failure badges, the first failing span marked and opened), the chosen span's stored attributes and events, and "Promote to test case" (with `traces:promote`; a failure to choose when there are several, a note) showing new, already promoted, or the API's reason for refusing. A trace that is gone says so and links back with the filters.
+- Verified:
+  - `make check` 475 passed; `make test-int` 341 passed, 7 skipped; `make console-check` 123 passed (16 new) and built; the console image rebuilt and its checks passed; `make e2e` passed; gitleaks clean.
+  - 16 component tests: the four view states of the list and of a trace; a failure search that goes on to older traces; filters in the address and the request, days as whole local days, refused values ignored; the waterfall's tree order, depths, bar positions, the one first-failure mark and the opened span; another span's details; no promote without failures or without the permission; promote new (body sent once, button disabled), promoted before, and a refusal with several failures to choose from.
+  - The end-to-end test now also rates the answer "Not helpful", finds the trace by `WRONG_ANSWER`, sees `chat.turn` marked as the first failure, promotes it, and runs axe on the list and the trace; `lotse_e2e` then held one candidate (`WRONG_ANSWER`, the note, one cited passage).
+  - With "promoted before" treated as new (`response.ok` for status 201), a component test failed. Restored.
+- Next: slice 7 (regression comparison).
 
 ### 2026-12-28 · M4 slice 5 (promote to test case)
 
