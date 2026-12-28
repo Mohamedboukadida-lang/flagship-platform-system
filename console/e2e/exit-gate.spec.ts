@@ -4,7 +4,9 @@ import path from "node:path";
 
 import { REAL_MODELS, signIn, watchErrors } from "./helpers";
 
-// The M3 exit gate (spec section 17): log in, upload, ask, click a citation. With the model
+// The M3 exit gate (spec section 17): log in, upload, ask, click a citation. Then M4's
+// forensics: a "Not helpful" answer is found by its failure and promoted to a test case.
+// With the model
 // stub, the answer is the first sentence of the first source; with real models, any answer
 // that cites the uploaded document.
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "expense-policy.md");
@@ -21,7 +23,7 @@ async function expectNoAxeViolations(page: Page): Promise<void> {
   expect(found).toEqual([]);
 }
 
-test("log in, upload, ask, open the cited passage", async ({ page }) => {
+test("log in, upload, ask, open the cited passage, promote the failed turn", async ({ page }) => {
   const errors = await watchErrors(page);
 
   await test.step("sign in", async () => {
@@ -73,6 +75,37 @@ test("log in, upload, ask, open the cited passage", async ({ page }) => {
   });
 
   await test.step("the chat page passes axe", async () => {
+    await expectNoAxeViolations(page);
+  });
+
+  await test.step("rate the answer not helpful", async () => {
+    const notHelpful = page.getByRole("button", { name: "Not helpful", exact: true });
+    await notHelpful.click();
+    await expect(notHelpful).toHaveAttribute("aria-pressed", "true");
+  });
+
+  await test.step("find the trace by its failure", async () => {
+    await page.getByRole("link", { name: "Traces", exact: true }).click();
+    await page.getByLabel("Failure").selectOption("WRONG_ANSWER");
+    // Spans are stored every two seconds (ADR 0017): refresh until the turn's trace is there.
+    const trace = page.getByRole("table", { name: "Traces, newest first" }).getByRole("link");
+    await expect(async () => {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await expect(trace.first()).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 30_000 });
+    await expect(trace).toHaveCount(1);
+    await expectNoAxeViolations(page);
+    await trace.click();
+  });
+
+  await test.step("the first failure is marked, and the trace is promoted", async () => {
+    const article = page.getByRole("article");
+    await expect(article.getByText("it is where WRONG_ANSWER happened first")).toBeVisible();
+    await expect(article.locator("tr.first-failure")).toContainText("chat.turn");
+    const form = page.getByRole("form", { name: "Promote to test case" });
+    await form.getByLabel(/Note for the reviewer/).fill("End-to-end test");
+    await form.getByRole("button", { name: "Promote to test case" }).click();
+    await expect(form.getByText("Promoted as a candidate test case (WRONG_ANSWER).")).toBeVisible();
     await expectNoAxeViolations(page);
   });
 
