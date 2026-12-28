@@ -2,6 +2,14 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2026-12-28 · M4 slice 8
+
+**The artifact with the CI run's scores could not be downloaded here.** GitHub redirects artifact downloads to a storage host that this build session's network does not allow. Job logs are allowed, so the workflow also prints the run's `rag.json` in a collapsed log group, and the CI baseline was taken from there.
+
+**The same tree gave different answers on two runs of the same runner type.** acme-056's query rewrite took over its 3.0 s budget on one runner and fell back to the raw follow-up question, which retrieval missed; on the other it took 0.7 s. Not a model or index difference: three local runs with empty caches matched. Open: whether the gate should run with a longer rewrite budget (`docs/pending.md`).
+
+**actionlint was given a wrong path once,** so a workflow commit was pushed before its lint ran. It passed when run afterwards.
+
 ## 2026-12-28 · M4 slice 7
 
 **A deliberately worse prompt passed the regression comparison.** The acceptance check expected it to fail. Two causes: the rule's interval keeps its upper end at zero until four of the 25 cases are worse, and the worse answers fell where the rule does not look, on unanswerable cases the baseline abstained on (no faithfulness to pair) and on an injection canary (reported only). The 7B answer model also kept to the sources when told not to, so faithfulness barely moved. Fix (owner's choice): per-case rules for injected canaries and for abstention turning wrong; both runs then fail and the unchanged one passes. The check was not loosened, and no prompt was tuned until it failed.

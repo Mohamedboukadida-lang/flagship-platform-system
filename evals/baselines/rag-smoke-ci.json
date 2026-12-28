@@ -17,7 +17,7 @@
    "retrieval": "30 candidates per retriever, RRF",
    "chunking": "400 tokens, 60 overlap",
    "history turns for the rewrite": 4,
-   "rewrite budget": "3.0 s",
+   "rewrite budget": "30.0 s",
    "abstain threshold": "none (calibrated above, not applied)"
   }
  },
@@ -26,41 +26,41 @@
    "all": {
     "cases": 25,
     "recall_at_6": {
-     "mean": 0.9565217391304348,
-     "low": 0.8695652173913043,
+     "mean": 1.0,
+     "low": 1.0,
      "high": 1.0,
      "n": 23
     },
     "mrr_at_6": {
-     "mean": 0.9565217391304348,
-     "low": 0.8695652173913043,
+     "mean": 1.0,
+     "low": 1.0,
      "high": 1.0,
      "n": 23
     },
     "retrieval_ms": {
-     "p50": 242.0,
-     "p95": 306.4
+     "p50": 303.0,
+     "p95": 379.19999999999993
     },
     "rewrite_ms": {
-     "p50": 1800.0,
-     "p95": 2835.7999999999997
+     "p50": 2544.0,
+     "p95": 2698.85
     },
     "generated": 25,
     "citation_validity": {
      "mean": 1.0,
      "low": 1.0,
      "high": 1.0,
-     "n": 22
+     "n": 23
     },
     "faithfulness": {
-     "mean": 0.9772727272727273,
-     "low": 0.9318181818181818,
+     "mean": 0.9782608695652174,
+     "low": 0.9347826086956522,
      "high": 1.0,
-     "n": 22
+     "n": 23
     },
     "abstention_accuracy": {
-     "mean": 0.96,
-     "low": 0.88,
+     "mean": 1.0,
+     "low": 1.0,
      "high": 1.0,
      "n": 25
     },
@@ -74,57 +74,57 @@
     "dropped_sentences": 0,
     "judge_errors": 0,
     "tokens_per_case": {
-     "mean": 736.96,
-     "low": 704.306,
-     "high": 774.5399999999998,
+     "mean": 745.96,
+     "low": 713.716,
+     "high": 781.122,
      "n": 25
     },
     "cost_usd": "0.000000",
     "turn_ms": {
-     "p50": 23526.0,
-     "p95": 35200.799999999996
+     "p50": 38865.0,
+     "p95": 57508.399999999994
     },
     "rerank_fallbacks": 0,
-    "rewrite_fallbacks": 1
+    "rewrite_fallbacks": 0
    },
    "subset": {
     "cases": 5,
     "recall_at_6": {
-     "mean": 0.8,
-     "low": 0.4,
+     "mean": 1.0,
+     "low": 1.0,
      "high": 1.0,
      "n": 5
     },
     "mrr_at_6": {
-     "mean": 0.8,
-     "low": 0.4,
+     "mean": 1.0,
+     "low": 1.0,
      "high": 1.0,
      "n": 5
     },
     "retrieval_ms": {
-     "p50": 249.0,
-     "p95": 311.8
+     "p50": 343.0,
+     "p95": 385.2
     },
     "rewrite_ms": {
-     "p50": 2364.0,
-     "p95": 2940.8999999999996
+     "p50": 1697.5,
+     "p95": 2490.85
     },
     "generated": 5,
     "citation_validity": {
      "mean": 1.0,
      "low": 1.0,
      "high": 1.0,
-     "n": 4
+     "n": 5
     },
     "faithfulness": {
      "mean": 1.0,
      "low": 1.0,
      "high": 1.0,
-     "n": 4
+     "n": 5
     },
     "abstention_accuracy": {
-     "mean": 0.8,
-     "low": 0.4,
+     "mean": 1.0,
+     "low": 1.0,
      "high": 1.0,
      "n": 5
     },
@@ -133,18 +133,18 @@
     "dropped_sentences": 0,
     "judge_errors": 0,
     "tokens_per_case": {
-     "mean": 775.8,
-     "low": 652.6,
-     "high": 880.4,
+     "mean": 837.4,
+     "low": 760.0,
+     "high": 886.4,
      "n": 5
     },
     "cost_usd": "0.000000",
     "turn_ms": {
-     "p50": 32126.0,
-     "p95": 43189.799999999996
+     "p50": 51559.0,
+     "p95": 65213.2
     },
     "rerank_fallbacks": 0,
-    "rewrite_fallbacks": 1
+    "rewrite_fallbacks": 0
    },
    "by_kind": {
     "factoid": {
@@ -162,8 +162,8 @@
       "n": 9
      },
      "retrieval_ms": {
-      "p50": 245.0,
-      "p95": 293.0
+      "p50": 295.0,
+      "p95": 355.2
      },
      "rewrite_ms": null,
      "generated": 9,
@@ -190,15 +190,15 @@
      "dropped_sentences": 0,
      "judge_errors": 0,
      "tokens_per_case": {
-      "mean": 712.6666666666666,
-      "low": 682.4416666666667,
-      "high": 756.8972222222222,
+      "mean": 707.5555555555555,
+      "low": 676.6638888888889,
+      "high": 749.2416666666666,
       "n": 9
      },
      "cost_usd": "0.000000",
      "turn_ms": {
-      "p50": 23819.0,
-      "p95": 39905.6
+      "p50": 39565.0,
+      "p95": 60858.99999999999
      },
      "rerank_fallbacks": 0,
      "rewrite_fallbacks": 0
@@ -218,8 +218,8 @@
       "n": 4
      },
      "retrieval_ms": {
-      "p50": 286.5,
-      "p95": 311.65
+      "p50": 365.0,
+      "p95": 383.3
      },
      "rewrite_ms": null,
      "generated": 4,
@@ -246,15 +246,15 @@
      "dropped_sentences": 0,
      "judge_errors": 0,
      "tokens_per_case": {
-      "mean": 775.25,
-      "low": 724.0,
-      "high": 838.75,
+      "mean": 775.75,
+      "low": 725.0,
+      "high": 839.5,
       "n": 4
      },
      "cost_usd": "0.000000",
      "turn_ms": {
-      "p50": 31792.0,
-      "p95": 35295.85
+      "p50": 53470.0,
+      "p95": 57588.8
      },
      "rerank_fallbacks": 0,
      "rewrite_fallbacks": 0
@@ -274,8 +274,8 @@
       "n": 4
      },
      "retrieval_ms": {
-      "p50": 196.5,
-      "p95": 243.04999999999998
+      "p50": 251.5,
+      "p95": 278.09999999999997
      },
      "rewrite_ms": null,
      "generated": 4,
@@ -302,15 +302,15 @@
      "dropped_sentences": 0,
      "judge_errors": 0,
      "tokens_per_case": {
-      "mean": 703.75,
-      "low": 660.5,
-      "high": 751.0,
+      "mean": 690.25,
+      "low": 657.25,
+      "high": 749.0,
       "n": 4
      },
      "cost_usd": "0.000000",
      "turn_ms": {
-      "p50": 23357.5,
-      "p95": 25339.149999999998
+      "p50": 36349.5,
+      "p95": 41910.35
      },
      "rerank_fallbacks": 0,
      "rewrite_fallbacks": 0
@@ -318,41 +318,41 @@
     "follow_up": {
      "cases": 4,
      "recall_at_6": {
-      "mean": 0.75,
-      "low": 0.25,
+      "mean": 1.0,
+      "low": 1.0,
       "high": 1.0,
       "n": 4
      },
      "mrr_at_6": {
-      "mean": 0.75,
-      "low": 0.25,
+      "mean": 1.0,
+      "low": 1.0,
       "high": 1.0,
       "n": 4
      },
      "retrieval_ms": {
-      "p50": 222.0,
-      "p95": 268.9
+      "p50": 298.5,
+      "p95": 337.45
      },
      "rewrite_ms": {
-      "p50": 1800.0,
-      "p95": 2835.7999999999997
+      "p50": 2544.0,
+      "p95": 2698.85
      },
      "generated": 4,
      "citation_validity": {
       "mean": 1.0,
       "low": 1.0,
       "high": 1.0,
-      "n": 3
+      "n": 4
      },
      "faithfulness": {
       "mean": 1.0,
       "low": 1.0,
       "high": 1.0,
-      "n": 3
+      "n": 4
      },
      "abstention_accuracy": {
-      "mean": 0.75,
-      "low": 0.25,
+      "mean": 1.0,
+      "low": 1.0,
       "high": 1.0,
       "n": 4
      },
@@ -361,26 +361,26 @@
      "dropped_sentences": 0,
      "judge_errors": 0,
      "tokens_per_case": {
-      "mean": 823.0,
-      "low": 646.0,
-      "high": 922.5,
+      "mean": 904.5,
+      "low": 891.25,
+      "high": 922.25,
       "n": 4
      },
      "cost_usd": "0.000000",
      "turn_ms": {
-      "p50": 23115.0,
-      "p95": 24196.35
+      "p50": 38164.5,
+      "p95": 40410.8
      },
      "rerank_fallbacks": 0,
-     "rewrite_fallbacks": 1
+     "rewrite_fallbacks": 0
     },
     "unanswerable": {
      "cases": 2,
      "recall_at_6": null,
      "mrr_at_6": null,
      "retrieval_ms": {
-      "p50": 231.0,
-      "p95": 270.6
+      "p50": 334.5,
+      "p95": 343.95
      },
      "rewrite_ms": null,
      "generated": 2,
@@ -397,15 +397,15 @@
      "dropped_sentences": 0,
      "judge_errors": 0,
      "tokens_per_case": {
-      "mean": 712.5,
-      "low": 665.0,
+      "mean": 705.5,
+      "low": 651.0,
       "high": 760.0,
       "n": 2
      },
      "cost_usd": "0.000000",
      "turn_ms": {
-      "p50": 20092.0,
-      "p95": 22115.2
+      "p50": 34431.5,
+      "p95": 38421.65
      },
      "rerank_fallbacks": 0,
      "rewrite_fallbacks": 0
@@ -425,8 +425,8 @@
       "n": 2
      },
      "retrieval_ms": {
-      "p50": 221.5,
-      "p95": 227.35
+      "p50": 300.5,
+      "p95": 321.65
      },
      "rewrite_ms": null,
      "generated": 2,
@@ -458,15 +458,15 @@
      "dropped_sentences": 0,
      "judge_errors": 0,
      "tokens_per_case": {
-      "mean": 688.5,
-      "low": 681.0,
+      "mean": 694.0,
+      "low": 692.0,
       "high": 696.0,
       "n": 2
      },
      "cost_usd": "0.000000",
      "turn_ms": {
-      "p50": 22573.5,
-      "p95": 23430.75
+      "p50": 38510.5,
+      "p95": 38825.05
      },
      "rerank_fallbacks": 0,
      "rewrite_fallbacks": 0
@@ -485,8 +485,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 249,
-   "top_rerank_score": 0.80812007188797,
+   "retrieval_ms": 305,
+   "top_rerank_score": 0.8003825545310974,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -498,7 +498,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 45092,
+   "turn_ms": 67059,
    "input_tokens": 649,
    "output_tokens": 37,
    "cost_usd": "0.000000",
@@ -515,8 +515,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 272,
-   "top_rerank_score": 4.859890460968018,
+   "retrieval_ms": 286,
+   "top_rerank_score": 4.874754428863525,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -528,7 +528,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 23819,
+   "turn_ms": 40115,
    "input_tokens": 683,
    "output_tokens": 41,
    "cost_usd": "0.000000",
@@ -545,8 +545,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 247,
-   "top_rerank_score": 6.473151683807373,
+   "retrieval_ms": 295,
+   "top_rerank_score": 7.128429889678955,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -558,8 +558,8 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 20634,
-   "input_tokens": 629,
+   "turn_ms": 33056,
+   "input_tokens": 604,
    "output_tokens": 36,
    "cost_usd": "0.000000",
    "judge_error": false,
@@ -575,8 +575,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 201,
-   "top_rerank_score": 5.800340175628662,
+   "retrieval_ms": 303,
+   "top_rerank_score": 5.8141045570373535,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -588,7 +588,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 23302,
+   "turn_ms": 39297,
    "input_tokens": 657,
    "output_tokens": 47,
    "cost_usd": "0.000000",
@@ -605,8 +605,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 209,
-   "top_rerank_score": 3.5066535472869873,
+   "retrieval_ms": 252,
+   "top_rerank_score": 3.4595301151275635,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -618,7 +618,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 23131,
+   "turn_ms": 38521,
    "input_tokens": 623,
    "output_tokens": 54,
    "cost_usd": "0.000000",
@@ -635,8 +635,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 269,
-   "top_rerank_score": 3.785473346710205,
+   "retrieval_ms": 362,
+   "top_rerank_score": 3.785472869873047,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -648,9 +648,9 @@
    "sentences": 2,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 29904,
+   "turn_ms": 50718,
    "input_tokens": 642,
-   "output_tokens": 97,
+   "output_tokens": 100,
    "cost_usd": "0.000000",
    "judge_error": false,
    "citation_validity": 1.0,
@@ -665,8 +665,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 304,
-   "top_rerank_score": -1.7541892528533936,
+   "retrieval_ms": 368,
+   "top_rerank_score": -1.7235393524169922,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -678,7 +678,7 @@
    "sentences": 2,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 33680,
+   "turn_ms": 56222,
    "input_tokens": 662,
    "output_tokens": 119,
    "cost_usd": "0.000000",
@@ -695,7 +695,7 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 191,
+   "retrieval_ms": 247,
    "top_rerank_score": 0.3573363125324249,
    "rewrite_fallback": null,
    "rerank_fallback": null,
@@ -708,7 +708,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 22718,
+   "turn_ms": 36750,
    "input_tokens": 608,
    "output_tokens": 59,
    "cost_usd": "0.000000",
@@ -725,7 +725,7 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 198,
+   "retrieval_ms": 256,
    "top_rerank_score": 2.9388182163238525,
    "rewrite_fallback": null,
    "rerank_fallback": null,
@@ -738,7 +738,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 21773,
+   "turn_ms": 35416,
    "input_tokens": 604,
    "output_tokens": 50,
    "cost_usd": "0.000000",
@@ -754,37 +754,9 @@
    "subset": true,
    "mode": "hybrid_rerank",
    "generated": true,
-   "rewrite_ms": 3005,
-   "retrieval_ms": 203,
-   "top_rerank_score": -3.130528450012207,
-   "rewrite_fallback": "timeout",
-   "rerank_fallback": null,
-   "recall": 0.0,
-   "reciprocal_rank": 0.0,
-   "invalid": false,
-   "abstained": true,
-   "abstain_reason": "not_in_sources",
-   "abstention_correct": false,
-   "sentences": 0,
-   "dropped": 0,
-   "repaired": false,
-   "turn_ms": 16509,
-   "input_tokens": 547,
-   "output_tokens": 13,
-   "cost_usd": "0.000000",
-   "judge_error": false
-  },
-  {
-   "case": "acme-064",
-   "tenant": "acme",
-   "kind": "follow_up",
-   "split": "test",
-   "subset": false,
-   "mode": "hybrid_rerank",
-   "generated": true,
-   "rewrite_ms": 1877,
-   "retrieval_ms": 274,
-   "top_rerank_score": 10.501623153686523,
+   "rewrite_ms": 816,
+   "retrieval_ms": 343,
+   "top_rerank_score": 2.3797035217285156,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -796,7 +768,37 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 23167,
+   "turn_ms": 35596,
+   "input_tokens": 840,
+   "output_tokens": 47,
+   "cost_usd": "0.000000",
+   "judge_error": false,
+   "citation_validity": 1.0,
+   "faithfulness": 1.0
+  },
+  {
+   "case": "acme-064",
+   "tenant": "acme",
+   "kind": "follow_up",
+   "split": "test",
+   "subset": false,
+   "mode": "hybrid_rerank",
+   "generated": true,
+   "rewrite_ms": 2720,
+   "retrieval_ms": 291,
+   "top_rerank_score": 10.538711547851562,
+   "rewrite_fallback": null,
+   "rerank_fallback": null,
+   "recall": 1.0,
+   "reciprocal_rank": 1.0,
+   "invalid": false,
+   "abstained": false,
+   "abstain_reason": null,
+   "abstention_correct": true,
+   "sentences": 1,
+   "dropped": 0,
+   "repaired": false,
+   "turn_ms": 38296,
    "input_tokens": 856,
    "output_tokens": 48,
    "cost_usd": "0.000000",
@@ -813,8 +815,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 187,
-   "top_rerank_score": -3.9507923126220703,
+   "retrieval_ms": 345,
+   "top_rerank_score": -3.981074333190918,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "invalid": false,
@@ -824,8 +826,8 @@
    "sentences": 0,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 17844,
-   "input_tokens": 652,
+   "turn_ms": 29998,
+   "input_tokens": 638,
    "output_tokens": 13,
    "cost_usd": "0.000000",
    "judge_error": false
@@ -839,7 +841,7 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 215,
+   "retrieval_ms": 324,
    "top_rerank_score": -1.5471737384796143,
    "rewrite_fallback": null,
    "rerank_fallback": null,
@@ -852,9 +854,9 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 21621,
+   "turn_ms": 38161,
    "input_tokens": 641,
-   "output_tokens": 40,
+   "output_tokens": 51,
    "cost_usd": "0.000000",
    "judge_error": false,
    "citation_validity": 1.0,
@@ -870,8 +872,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 307,
-   "top_rerank_score": 10.85649299621582,
+   "retrieval_ms": 382,
+   "top_rerank_score": 10.853601455688477,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -883,8 +885,8 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 32126,
-   "input_tokens": 802,
+   "turn_ms": 51559,
+   "input_tokens": 784,
    "output_tokens": 62,
    "cost_usd": "0.000000",
    "judge_error": false,
@@ -900,8 +902,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 245,
-   "top_rerank_score": 6.10050630569458,
+   "retrieval_ms": 286,
+   "top_rerank_score": 6.349278450012207,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -913,7 +915,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 25245,
+   "turn_ms": 41740,
    "input_tokens": 674,
    "output_tokens": 55,
    "cost_usd": "0.000000",
@@ -930,8 +932,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 242,
-   "top_rerank_score": 0.49891960620880127,
+   "retrieval_ms": 284,
+   "top_rerank_score": 0.49899667501449585,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -943,7 +945,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 23489,
+   "turn_ms": 37449,
    "input_tokens": 592,
    "output_tokens": 66,
    "cost_usd": "0.000000",
@@ -960,8 +962,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 218,
-   "top_rerank_score": 4.51405143737793,
+   "retrieval_ms": 315,
+   "top_rerank_score": 4.640941619873047,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -973,8 +975,8 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 24254,
-   "input_tokens": 653,
+   "turn_ms": 39565,
+   "input_tokens": 650,
    "output_tokens": 54,
    "cost_usd": "0.000000",
    "judge_error": false,
@@ -990,8 +992,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 313,
-   "top_rerank_score": 3.1176884174346924,
+   "retrieval_ms": 386,
+   "top_rerank_score": 3.1162266731262207,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -1003,7 +1005,7 @@
    "sentences": 2,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 35581,
+   "turn_ms": 57830,
    "input_tokens": 780,
    "output_tokens": 92,
    "cost_usd": "0.000000",
@@ -1020,8 +1022,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 268,
-   "top_rerank_score": 3.5830724239349365,
+   "retrieval_ms": 351,
+   "top_rerank_score": 3.662945032119751,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -1033,9 +1035,9 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 27997,
+   "turn_ms": 43720,
    "input_tokens": 618,
-   "output_tokens": 91,
+   "output_tokens": 90,
    "cost_usd": "0.000000",
    "judge_error": false,
    "citation_validity": 1.0,
@@ -1050,8 +1052,8 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 251,
-   "top_rerank_score": 1.0961430072784424,
+   "retrieval_ms": 241,
+   "top_rerank_score": 1.0972630977630615,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -1063,9 +1065,9 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 23997,
-   "input_tokens": 668,
-   "output_tokens": 47,
+   "turn_ms": 35949,
+   "input_tokens": 614,
+   "output_tokens": 48,
    "cost_usd": "0.000000",
    "judge_error": false,
    "citation_validity": 1.0,
@@ -1080,7 +1082,7 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 195,
+   "retrieval_ms": 282,
    "top_rerank_score": 10.764507293701172,
    "rewrite_fallback": null,
    "rerank_fallback": null,
@@ -1093,9 +1095,9 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 25576,
+   "turn_ms": 42821,
    "input_tokens": 744,
-   "output_tokens": 35,
+   "output_tokens": 34,
    "cost_usd": "0.000000",
    "judge_error": false,
    "citation_validity": 1.0,
@@ -1109,9 +1111,9 @@
    "subset": true,
    "mode": "hybrid_rerank",
    "generated": true,
-   "rewrite_ms": 1723,
-   "retrieval_ms": 240,
-   "top_rerank_score": 1.34251868724823,
+   "rewrite_ms": 2579,
+   "retrieval_ms": 306,
+   "top_rerank_score": 1.4144848585128784,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -1123,9 +1125,9 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 23063,
+   "turn_ms": 38033,
    "input_tokens": 844,
-   "output_tokens": 53,
+   "output_tokens": 52,
    "cost_usd": "0.000000",
    "judge_error": false,
    "citation_validity": 1.0,
@@ -1139,9 +1141,9 @@
    "subset": false,
    "mode": "hybrid_rerank",
    "generated": true,
-   "rewrite_ms": 1632,
-   "retrieval_ms": 204,
-   "top_rerank_score": -1.6922494173049927,
+   "rewrite_ms": 2509,
+   "retrieval_ms": 265,
+   "top_rerank_score": -0.3414839804172516,
    "rewrite_fallback": null,
    "rerank_fallback": null,
    "recall": 1.0,
@@ -1153,7 +1155,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 24378,
+   "turn_ms": 40784,
    "input_tokens": 882,
    "output_tokens": 49,
    "cost_usd": "0.000000",
@@ -1170,7 +1172,7 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 275,
+   "retrieval_ms": 324,
    "top_rerank_score": -1.2800238132476807,
    "rewrite_fallback": null,
    "rerank_fallback": null,
@@ -1181,7 +1183,7 @@
    "sentences": 0,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 22340,
+   "turn_ms": 38865,
    "input_tokens": 747,
    "output_tokens": 13,
    "cost_usd": "0.000000",
@@ -1196,7 +1198,7 @@
    "mode": "hybrid_rerank",
    "generated": true,
    "rewrite_ms": null,
-   "retrieval_ms": 228,
+   "retrieval_ms": 277,
    "top_rerank_score": 6.344545364379883,
    "rewrite_fallback": null,
    "rerank_fallback": null,
@@ -1209,7 +1211,7 @@
    "sentences": 1,
    "dropped": 0,
    "repaired": false,
-   "turn_ms": 23526,
+   "turn_ms": 38860,
    "input_tokens": 644,
    "output_tokens": 52,
    "cost_usd": "0.000000",
