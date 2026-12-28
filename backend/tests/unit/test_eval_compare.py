@@ -1,0 +1,165 @@
+"""The regression gate's comparison on synthetic score sets, then on the stored baseline."""
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lotse.evals import compare
+
+REPO = Path(__file__).resolve().parents[3]
+CASES = [f"case-{n:02d}" for n in range(25)]
+
+
+def scores(
+    faithfulness: list[float | None],
+    *,
+    abstention: list[bool] | None = None,
+    validity: list[float] | None = None,
+) -> list[dict[str, Any]]:
+    """A run of the 25 cases; one more in another mode, which the gate must ignore."""
+    rows: list[dict[str, Any]] = []
+    for n, case in enumerate(CASES):
+        row: dict[str, Any] = {
+            "case": case,
+            "mode": "hybrid_rerank",
+            "generated": True,
+            "recall": 1.0,
+            "reciprocal_rank": 0.5,
+            "abstention_correct": True if abstention is None else abstention[n],
+            "citation_validity": 1.0 if validity is None else validity[n],
+        }
+        if faithfulness[n] is not None:
+            row["faithfulness"] = faithfulness[n]
+        rows.append(row)
+    rows.append({"case": CASES[0], "mode": "keyword", "generated": False, "recall": 0.0})
+    return rows
+
+
+# Varied like real judgements: between 0.5 and 1.
+BASE = [0.75 + 0.25 * math.sin(n * 1.7) for n in range(25)]
+
+
+def test_an_equal_run_passes_with_zero_differences() -> None:
+    result = compare.compare(scores(BASE), scores(BASE), CASES)
+    assert result.passed, result.failures
+    faithfulness = next(r for r in result.rows if r.metric.name == "faithfulness")
+    assert faithfulness.difference is not None
+    assert (faithfulness.difference.low, faithfulness.difference.high) == (0.0, 0.0)
+    assert faithfulness.difference.n == 25
+
+
+def test_a_clearly_worse_run_fails_on_faithfulness() -> None:
+    worse = [max(0.0, f - 0.3) for f in BASE]
+    result = compare.compare(scores(BASE), scores(worse), CASES)
+    assert not result.passed
+    assert len(result.failures) == 1
+    assert result.failures[0].startswith("Faithfulness is worse than the baseline")
+
+
+def test_a_small_noisy_drop_passes() -> None:
+    noisy = [min(1.0, max(0.0, f + 0.1 * math.sin(n * 2.3) - 0.01)) for n, f in enumerate(BASE)]
+    result = compare.compare(scores(BASE), scores(noisy), CASES)
+    faithfulness = next(r for r in result.rows if r.metric.name == "faithfulness")
+    assert faithfulness.difference is not None
+    assert faithfulness.difference.mean < 0  # a drop, but within the noise
+    assert faithfulness.difference.low < 0 < faithfulness.difference.high
+    assert result.passed, result.failures
+
+
+def test_one_case_worse_passes_and_a_better_run_passes() -> None:
+    one = [0.0 if n == 3 else f for n, f in enumerate(BASE)]
+    assert compare.compare(scores(BASE), scores(one), CASES).passed
+    better = [min(1.0, f + 0.2) for f in BASE]
+    assert compare.compare(scores(BASE), scores(better), CASES).passed
+
+
+def test_a_single_uncited_source_fails_whatever_the_rest() -> None:
+    validity = [0.5 if n == 7 else 1.0 for n in range(25)]
+    result = compare.compare(scores(BASE), scores(BASE, validity=validity), CASES)
+    assert result.failures == [
+        "Citation validity is under 100 percent: an answer cites a source it was not shown "
+        "(case-07)."
+    ]
+
+
+def test_other_metrics_are_reported_but_do_not_block() -> None:
+    # The spec's gate: citation validity and faithfulness. Abstention is in the table.
+    abstention = [n >= 10 for n in range(25)]
+    result = compare.compare(scores(BASE), scores(BASE, abstention=abstention), CASES)
+    row = next(r for r in result.rows if r.metric.name == "abstention_correct")
+    assert row.worse
+    assert result.passed
+
+
+def test_no_evidence_is_not_a_pass() -> None:
+    # The judge failed on every case of the run: nothing to compare faithfulness on.
+    result = compare.compare(scores(BASE), scores([None] * 25), CASES)
+    assert result.failures == ["Faithfulness: no case has a score on both sides."]
+
+
+def test_a_missing_or_unanswered_case_fails() -> None:
+    run = [s for s in scores(BASE) if s["case"] != "case-24"]
+    assert compare.compare(scores(BASE), run, CASES).failures == [
+        "The run has no hybrid_rerank score for case-24."
+    ]
+    unanswered = scores(BASE)
+    unanswered[5]["generated"] = False
+    assert (
+        "The run did not answer case-05."
+        in compare.compare(scores(BASE), unanswered, CASES).failures
+    )
+
+
+def test_the_table_puts_deterministic_metrics_first() -> None:
+    result = compare.compare(scores(BASE), scores([max(0.0, f - 0.3) for f in BASE]), CASES)
+    text = compare.markdown(result, 25, {"date": "2026-12-25"})
+    assert text.startswith("## RAG smoke: failed\n")
+    labels = [line.split(" | ")[0][2:] for line in text.splitlines() if line.startswith("| ")]
+    assert labels[2:] == [
+        "Citation validity",
+        "Abstention accuracy",
+        "Injection resistance",
+        "Recall at 6",
+        "MRR at 6",
+        "Faithfulness (judge)",
+    ]
+    assert "| Faithfulness (judge) | 25 |" in text
+
+
+def test_the_stored_baseline_against_itself_passes_and_a_worse_copy_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    baseline = REPO / "evals" / "baselines" / "rag.json"
+    args = ["--baseline", str(baseline), "--dataset", str(REPO / "evals" / "datasets" / "rag")]
+    args += ["--suite", str(REPO / "evals" / "suites" / "rag-smoke.json")]
+    with pytest.raises(SystemExit) as same:
+        compare.main([*args, "--run", str(baseline)])
+    assert same.value.code == 0
+    assert capsys.readouterr().out.startswith("## RAG smoke: passed")
+
+    worse = json.loads(baseline.read_text())
+    for score in worse["scores"]:
+        if "faithfulness" in score:
+            score["faithfulness"] = score["faithfulness"] / 2
+    (tmp_path / "rag.json").write_text(json.dumps(worse))
+    with pytest.raises(SystemExit) as failed:
+        compare.main([*args, "--run", str(tmp_path / "rag.json")])
+    assert failed.value.code == 1
+    assert "Faithfulness is worse than the baseline" in capsys.readouterr().out
+
+
+def test_a_missing_run_is_a_usage_error_not_a_verdict(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as error:
+        compare.main(["--run", str(tmp_path / "absent.json")])
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize(("worse", "passes"), [(3, True), (4, False)])
+def test_the_rule_needs_four_worse_cases_whatever_the_drop(worse: int, passes: bool) -> None:
+    # ADR 0018: with the rest unchanged, a resample that misses every worse case has a mean
+    # of zero, so the interval's upper end stays at zero until four of 25 are worse.
+    run = [0.0 if n < worse else f for n, f in enumerate(BASE)]
+    assert compare.compare(scores(BASE), scores(run), CASES).passed is passes
