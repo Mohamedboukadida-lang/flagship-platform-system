@@ -25,7 +25,7 @@ from sqlalchemy import make_url, text
 
 from lotse.core import db, storage
 from lotse.core.jobs import JobQueue
-from lotse.evals import dataset, report
+from lotse.evals import dataset, report, suite
 from lotse.evals.judge import JUDGE_PROMPT
 from lotse.evals.runner import (
     MODES,
@@ -69,7 +69,11 @@ def _with_database(url: str, name: str) -> str:
 def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m lotse.evals.rag", description=__doc__)
     parser.add_argument("--dataset", type=Path, default=Path("evals/datasets/rag"))
-    parser.add_argument("--out", type=Path, default=Path("evals/baselines"))
+    parser.add_argument(
+        "--out",
+        type=Path,
+        help="where rag.json and rag.md go: evals/baselines, or evals/.runs/SUITE with --cases",
+    )
     parser.add_argument("--cache", type=Path, default=Path("evals/.cache/rag"))
     parser.add_argument("--database", default="lotse_eval")
     parser.add_argument("--alembic", type=Path, default=Path("backend/alembic.ini"))
@@ -83,10 +87,25 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--no-generate", action="store_true", help="retrieval metrics only")
     parser.add_argument("--limit", type=int, help="the first N cases per tenant (smoke run)")
+    parser.add_argument(
+        "--cases",
+        type=Path,
+        help="a suite file (evals/suites/): run only its cases, e.g. for the regression gate",
+    )
     args = parser.parse_args(argv)
     if not _DATABASE.fullmatch(args.database):
         parser.error("--database must be a plain lower-case identifier")
+    if args.out is None:
+        # A run of a suite never replaces the stored baseline by default.
+        args.out = Path("evals/.runs") / args.cases.stem if args.cases else Path("evals/baselines")
     return args
+
+
+def chosen(tenant: dataset.Tenant, limit: int | None, ids: set[str] | None) -> list[dataset.Case]:
+    """The tenant's cases this run covers. The corpus and the dataset fingerprint stay whole,
+    so a run of a few cases reuses the cache of a full one."""
+    cases = [c for c in tenant.cases if ids is None or c.id in ids]
+    return cases[:limit]
 
 
 async def recreate_database(server_url: str, name: str) -> None:
@@ -192,7 +211,7 @@ async def evaluate(
             rewrites = {}
             warm = False
             for tenant in tenants:
-                for case in tenant.cases[: args.limit]:
+                for case in chosen(tenant, args.limit, args.ids):
                     key = rewrite_key(depends_on, rewrite_prompt, case)
                     rewrite = cache.get(key)
                     if rewrite is None:
@@ -211,7 +230,7 @@ async def evaluate(
                 )
                 for mode in args.modes
                 for tenant in tenants
-                for case in tenant.cases[: args.limit]
+                for case in chosen(tenant, args.limit, args.ids)
             ]
             records: list[tuple[str, dataset.Tenant, dataset.Case, dict[str, Any]]] = []
             for number, (mode, tenant, case, generate) in enumerate(plan, start=1):
@@ -285,6 +304,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     superuser = MigrationSettings().migrations_database_url
     tenants = dataset.load(args.dataset)
+    args.ids = set(suite.load(args.cases, tenants)) if args.cases else None
 
     asyncio.run(recreate_database(_with_database(superuser, "postgres"), args.database))
     admin_url = _with_database(superuser, args.database)
@@ -296,7 +316,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         "date": datetime.now(UTC).strftime("%Y-%m-%d"),
         "command": " ".join(["python -m lotse.evals.rag", *(argv or sys.argv[1:])]),
         "dataset": dataset.fingerprint(tenants),
-        "cases": sum(len(t.cases[: args.limit]) for t in tenants),
+        "cases": sum(len(chosen(t, args.limit, args.ids)) for t in tenants),
+        "suite": args.cases.stem if args.cases else None,
         "tenants": [t.slug for t in tenants],
         "machine": f"{os.cpu_count()} CPUs, {platform.machine()}",
         "configuration": {

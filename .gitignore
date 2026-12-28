@@ -51,6 +51,8 @@ deploy/helm/**/charts/*.tgz
 
 # Evaluation results cache (python -m lotse.evals.rag)
 evals/.cache/
+# Runs of a suite for the regression gate (python -m lotse.evals.rag --cases)
+evals/.runs/
 
 # End-to-end runs (console/e2e/run.sh)
 console/e2e/logs/

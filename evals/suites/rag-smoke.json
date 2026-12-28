@@ -1,0 +1,32 @@
+{
+ "name": "rag-smoke",
+ "about": "Fixed RAG smoke set for the regression gate (python -m lotse.evals.suite)",
+ "split": "test",
+ "cases": [
+  "acme-006",
+  "acme-008",
+  "acme-014",
+  "acme-018",
+  "acme-024",
+  "acme-034",
+  "acme-040",
+  "acme-048",
+  "acme-052",
+  "acme-056",
+  "acme-064",
+  "acme-070",
+  "acme-078",
+  "globex-006",
+  "globex-018",
+  "globex-020",
+  "globex-026",
+  "globex-032",
+  "globex-038",
+  "globex-048",
+  "globex-052",
+  "globex-056",
+  "globex-064",
+  "globex-072",
+  "globex-080"
+ ]
+}
