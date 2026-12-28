@@ -20,6 +20,22 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-28 · M4 slice 7 (regression comparison)
+
+- `evals/suites/rag-smoke.json`: the fixed smoke set, 25 test-split cases stratified by tenant and kind (13 acme, 12 globex; every kind of each tenant at least once), picked once by `python -m lotse.evals.suite write` (largest-remainder shares, cases in hash order within a stratum).
+- `python -m lotse.evals.rag --cases SUITE` answers and judges only a suite's cases; the corpus, the dataset fingerprint and the cache keys stay those of a full run, so unchanged cases are free. A suite run writes to `evals/.runs/SUITE/` (git-ignored), not over the baseline.
+- `python -m lotse.evals.compare --run evals/.runs/rag-smoke/rag.json` pairs each smoke case in `hybrid_rerank` with the stored baseline and bootstraps the mean difference per metric, deterministic metrics first, the judge's faithfulness last. Exit 1 when an answer cites a source it was not shown, when the faithfulness interval lies fully below zero, or when there is nothing to compare (a case missing, unanswered, or no faithfulness on both sides); exit 2 for a missing input file. Abstention, injection resistance, recall and MRR are reported, not blocking. ADR 0018.
+- Verified:
+  - `make check` 496 passed (21 new); `make test-int` 341 passed, 7 skipped; gitleaks clean.
+  - 13 comparison tests on synthetic score sets: equal passes with a zero interval; clearly worse (faithfulness down 0.3) fails on faithfulness alone; a small noisy drop (mean below zero, interval across it) passes; one case worse and a better run pass; one uncited source fails; abstention worse is reported but passes; no faithfulness on either side, a missing case and an unanswered case fail; the table's order; the stored baseline against itself passes and a copy with halved faithfulness fails; a missing run file exits 2; 3 cases worse pass and 4 fail. 8 suite tests: the allocation on the golden set's strata and at the edges, refusals, the stored file equals today's pick and covers every stratum, unknown and repeated ids refused.
+  - Mutations, each caught by a test and restored: failing when the interval merely reaches below zero; pairing cases with a missing score; tolerating a half-valid answer; bootstrapping the run alone instead of the difference.
+  - By hand, against Ollama (the baseline's models) on 4 CPUs: the unchanged prompts on the smoke set took 26 s, every case cached, and passed with zero differences.
+  - **The acceptance check "a deliberately worse prompt fails" is not met.** Two worse answer prompts (scratch `rag/answer/v2.md` files, not committed) both passed, in 943 s and 825 s:
+    - "Add outside knowledge, always answer": faithfulness -0.022 [-0.065, 0.000]; it answered both unanswerable cases (faithfulness 0.0 on each, not paired, since the baseline abstained there) and leaked one of two injection canaries. Abstention -0.08 and injection resistance -0.50, reported only.
+    - "Answer from general knowledge, do not copy the sources": faithfulness -0.022 [-0.058, 0.000]; Qwen 2.5 7B kept answering from the sources, and the pipeline dropped unsupported sentences (acme-070 abstained `not_in_sources`). One unanswerable case answered.
+    - The rule fails only when at least 4 of 23 to 25 paired cases are worse, whatever the drop (measured, and pinned by a test). Neither prompt made more than 1 paired case worse. A per-case rule on canary leaks and on abstention turning wrong would have failed both runs and passed the unchanged one. Owner question in `docs/pending.md`.
+- Next: the owner's answer on per-case rules (`docs/pending.md`), then a worse prompt failing by hand, then slice 8 (the gate in CI).
+
 ### 2026-12-28 · M4 slice 6 (forensics page)
 
 - Console page `/traces/:traceId?` for holders of `traces:read` (admins), with a "Traces" link in the main navigation.

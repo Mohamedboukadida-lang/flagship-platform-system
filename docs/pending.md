@@ -336,6 +336,14 @@ Notes from slice 6:
 - The end-to-end test waits up to 30 seconds for the trace writer (every 2 seconds) before the turn's trace is listed; it then promotes it and checks axe on the list and the trace.
 - Building the console image here needs the proxy's CA inside the build (a scratch copy of the Dockerfile with `NODE_EXTRA_CA_CERTS`); CI builds the repository's Dockerfile unchanged.
 
+Notes from slice 7 (not closed: its by-hand check failed):
+
+- **Owner question: should the RAG smoke also block, per case, on (a) any injection canary that leaks and (b) any case whose abstention turns from right to wrong?** By hand, two deliberately worse answer prompts passed the spec's rule (citation validity, faithfulness interval) with faithfulness -0.022 and its interval's upper end at 0.000 (`docs/progress.md`). Both would have failed the per-case rules: the first answered two unanswerable cases and leaked a canary, the second answered one unanswerable case. The unchanged run passes either way. The spec's SQL smoke already blocks on "any attack succeeds"; (a) is the same rule for RAG. Cost: one legitimate change that flips one case blocks the merge until the baseline is measured again. Recommended: both, since they are deterministic and per case like citation validity; it is a line each in `compare.METRICS` plus tests, and the two runs already made can be compared again without model time.
+- The faithfulness rule needs at least 4 of the 23 to 25 paired cases worse to fail, whatever the drop (ADR 0018). It does not see an answer to a case the baseline abstained on, because there is no baseline faithfulness to pair it with.
+- With Qwen 2.5 7B, prompt-only regressions are mild: the model kept to the sources against instructions, and the pipeline drops sentences it cannot support. A failing by-hand check needs either the per-case rules or a prompt that damages answers on four or more cases.
+- For slice 8: a run with a changed answer prompt took 14 to 16 minutes on 4 CPUs (25 answers on the strong tier, 25 judgements); the 7B and 8B models are loaded in turn. The spec's layout names the workflow `eval-smoke.yml`.
+- `evals/suites/rag-smoke.json` is fixed. Picking again (`python -m lotse.evals.suite write`) needs a new baseline; the unit test fails if the file and today's pick differ, so a change to the golden set's test split shows up there.
+
 Not in M4, by the build plan: the `/metrics` endpoint, the SLOs and their alerts (spec section 13), which go with operations in M8. That includes the alert for `dead` jobs that the M1 notes above expected in M4. Say if it should come earlier.
 
 Cut order if time runs short: the nightly suite (slice 9), then the forensics diff against the nearest passing trace (spec section 13; not in the list above, and already in the project's cut order in the M1 section), then the promote button in the console (the API and the export remain).

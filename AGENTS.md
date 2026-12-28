@@ -16,7 +16,7 @@ M0 (walking skeleton) is code complete and verified locally. It has **not** been
 
 ## Commands
 
-All run from the repository root and were verified on 2026-11-16, the two evaluation commands on 2026-12-25.
+All run from the repository root and were verified on 2026-11-16, the two evaluation commands on 2026-12-25, the regression gate's on 2026-12-28.
 
 | Task | Command |
 | --- | --- |
@@ -44,6 +44,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | RAG baseline (needs `make up` and Ollama with the models in `evals/README.md`; hours without the cache) | `LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag` |
 | Check the faithfulness judge against hand labels (before changing its prompt or model) | `uv run python -m lotse.evals.judge_check` |
 | Print a demo tenant's promoted candidates as draft golden-set lines | `uv run python -m lotse.evals.candidates export --tenant acme` |
+| Regression gate, RAG smoke: run the 25 cases, then compare with the baseline (needs what the baseline needs; under a minute when every case is cached) | `LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag --cases evals/suites/rag-smoke.json --modes hybrid_rerank`, then `uv run python -m lotse.evals.compare --run evals/.runs/rag-smoke/rag.json` |
 
 CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, `make e2e`, gitleaks and `make audit`, the API and console image builds with their checks, and the Terraform and Helm checks (kubeconform included). A change is acceptable only when these pass.
 
