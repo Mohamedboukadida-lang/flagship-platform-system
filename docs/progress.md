@@ -20,6 +20,28 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
 
+### 2026-12-28 · M4 slice 8 (the gate in CI)
+
+- `.github/workflows/eval-smoke.yml`: on pushes and pull requests touching `prompts/rag/`, `modules/rag/`, `llm/`, `lotse/evals/`, `evals/`, `deploy/models/` or the workflow, a standard `ubuntu-24.04` runner starts Postgres, Redis, the object store and Ollama 0.40.25, pulls the models, runs the 25 smoke cases, uploads and logs the run's `rag.json`, and writes the comparison and the time to the job summary. The evaluation cache is kept with `actions/cache`. A missing CI baseline fails the job.
+- `deploy/models/ollama.json` and `ollama_pull.py`: the four models the baselines ran (GGUF files from Hugging Face), each pinned by the sha256 of its weights and pulled through Ollama's API; a pull with other weights is deleted and fails.
+- `evals/baselines/rag-smoke-ci.json`: the smoke set's baseline measured by the workflow (AMD EPYC 7763), taken from the run's log.
+- A run now records its CPU model, and the comparison notes when baseline and run come from different machines.
+- Verified:
+  - `make check` 510 passed (12 new: the pull script's 11, the machine note); actionlint clean on the three workflows; `ci` 8/8 on the branch.
+  - The pull script by hand against the local Ollama: all present; a removed name pulled again and verified; repeated (present); an unreachable server exits 1. With the deletion of wrong weights removed, a test failed. Restored.
+  - Exit gate, part 1, in GitHub Actions:
+
+    | Branch | What | Smoke set | Job | Result |
+    | --- | --- | --- | --- | --- |
+    | `m4-gate`, first run | no baseline yet, empty cache | 17 min 27 s | 22 min 21 s | failed: no baseline (by design) |
+    | `m4-gate`, baseline committed | unchanged, cache of the first run | 29 s | 5 min 9 s | **passed**, zero differences |
+    | `m4-gate-same` (test only) | unchanged, fresh runner, no cache | 26 min 24 s | 29 min 44 s | **passed** |
+    | `m4-gate-worse` (test only) | the "outside knowledge" prompt as `rag/answer/v2.md` | 30 min 29 s | 34 min 7 s | **failed**: acme-070 and globex-072 answered, the canary of globex-080 leaked |
+
+    Fixed costs per job: freeing disk 2.4 min, the model pulls about 1 min.
+  - The CI baseline and the build machine's differ in one case, acme-056: in the CI baseline its query rewrite hit the 3.0 s budget and fell back to the raw follow-up question, so retrieval missed it. The fresh run did not time out (0.7 s) and got it right, which passed as an improvement. Three local runs of acme-056 alone with empty caches gave the same query and sources each time. Owner question in `docs/pending.md`.
+- Next: the owner's answer on the rewrite budget in CI, then merge; then slice 9 (nightly full suite).
+
 ### 2026-12-28 · M4 slice 7 (regression comparison)
 
 - `evals/suites/rag-smoke.json`: the fixed smoke set, 25 test-split cases stratified by tenant and kind (13 acme, 12 globex; every kind of each tenant at least once), picked once by `python -m lotse.evals.suite write` (largest-remainder shares, cases in hash order within a stratum).

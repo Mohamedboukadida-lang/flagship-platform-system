@@ -81,6 +81,9 @@ jobs:
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
         env:
           LOTSE_RERANK_MODEL_DIR: models/rerank
+          # The gate measures answers, not latency (ADR 0018): with production's 3 s, a follow-up
+          # rewrite on a slow moment of the runner times out and flips its case.
+          LOTSE_RAG_REWRITE_SECONDS: "30"
       - uses: actions/cache/save@v6
         if: always() && steps.run.outcome == 'success'
         with:
