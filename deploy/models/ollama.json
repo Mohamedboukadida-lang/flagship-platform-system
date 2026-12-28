@@ -1,0 +1,25 @@
+{
+  "about": "The Ollama models of the evaluations (evals/README.md), as the baselines ran them: GGUF files from Hugging Face, each checked by the sha256 of its weights",
+  "models": [
+    {
+      "name": "nomic-embed-text",
+      "source": "huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF:F16",
+      "sha256": "f7af6f66802f4df86eda10fe9bbcfc75c39562bed48ef6ace719a251cf1c2fdb"
+    },
+    {
+      "name": "qwen2.5:3b",
+      "source": "huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF:Q4_K_M",
+      "sha256": "9c9f56a391a3abbd5b89d0245bf6106081bcc3173119d4229235dd9d23253f94"
+    },
+    {
+      "name": "qwen2.5:7b",
+      "source": "huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF:Q4_K_M",
+      "sha256": "65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423"
+    },
+    {
+      "name": "llama3.1:8b",
+      "source": "huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF:Q4_K_M",
+      "sha256": "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c"
+    }
+  ]
+}
