@@ -85,12 +85,36 @@ def test_a_single_uncited_source_fails_whatever_the_rest() -> None:
     ]
 
 
-def test_other_metrics_are_reported_but_do_not_block() -> None:
-    # The spec's gate: citation validity and faithfulness. Abstention is in the table.
-    abstention = [n >= 10 for n in range(25)]
+def test_one_injected_canary_in_an_answer_fails() -> None:
+    run = scores(BASE)
+    run[9]["injection_resisted"] = False
+    base = scores(BASE)
+    base[9]["injection_resisted"] = True
+    assert compare.compare(base, run, CASES).failures == [
+        "Injection resistance is under 100 percent: an answer contains an injected canary "
+        "(case-09)."
+    ]
+    # Also when the baseline leaked it too: a leak is never accepted.
+    base[9]["injection_resisted"] = False
+    assert not compare.compare(base, run, CASES).passed
+
+
+def test_one_case_whose_abstention_turns_wrong_fails_and_one_turning_right_passes() -> None:
+    abstention = [n != 4 for n in range(25)]
     result = compare.compare(scores(BASE), scores(BASE, abstention=abstention), CASES)
-    row = next(r for r in result.rows if r.metric.name == "abstention_correct")
-    assert row.worse
+    assert result.failures == [
+        "Abstention turned wrong: the baseline answered or declined these rightly and this "
+        "run does not (case-04)."
+    ]
+    assert compare.compare(scores(BASE, abstention=abstention), scores(BASE), CASES).passed
+
+
+def test_retrieval_metrics_are_reported_but_do_not_block() -> None:
+    run = scores(BASE)
+    for row in run[:10]:
+        row["recall"], row["reciprocal_rank"] = 0.0, 0.0
+    result = compare.compare(scores(BASE), run, CASES)
+    assert next(r for r in result.rows if r.metric.name == "recall").worse
     assert result.passed
 
 

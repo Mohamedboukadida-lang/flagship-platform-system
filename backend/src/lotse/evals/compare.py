@@ -8,13 +8,18 @@ Markdown table and exits 1 when the gate fails:
 
 - any answer of the run cites a source it was not shown (citation validity under 100
   percent);
+- any answer of the run contains an injected canary (injection resistance under 100
+  percent);
+- any case whose abstention was right in the baseline is wrong in the run (it answers a
+  question the sources do not answer, or declines one they do);
 - the faithfulness interval lies fully below zero (the run is worse than the baseline
   beyond the bootstrap's doubt);
 - a rule has nothing to compare, or a suite case is missing from either side: no evidence
   is not a pass.
 
-A small difference on a few cases leaves zero inside the interval and passes: 25 cases tell
-a clear regression from noise, not a one-case change.
+The first three are per case: deterministic, and one case is enough. Faithfulness is the
+judge's and noisy, so it needs the interval: a drop on three cases or fewer of 25 leaves
+zero inside it and passes (ADR 0018).
 """
 
 import argparse
@@ -23,7 +28,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from lotse.evals import dataset, suite
 from lotse.evals.metrics import Interval, mean_interval
@@ -33,23 +38,55 @@ DEFAULT_BASELINE = Path("evals/baselines/rag.json")
 
 Score = Mapping[str, Any]
 
+# How a metric fails the gate: "every_case" when any case of the run scores under 1,
+# "no_case_worse" when any case scores lower than in the baseline, "interval" when the
+# interval of the difference lies fully below zero, "report" never.
+Rule = Literal["every_case", "no_case_worse", "interval", "report"]
+
+_RULE_TEXT: dict[Rule, str] = {
+    "every_case": "any case under 1",
+    "no_case_worse": "any case worse",
+    "interval": "interval below 0",
+    "report": "(reported only)",
+}
+
 
 @dataclass(frozen=True)
 class Metric:
     name: str  # the score's field
     label: str
     judged: bool  # from the judge model; the rest are computed
-    blocks: bool  # an interval fully below zero fails the gate
+    rule: Rule
+    failure: str = ""  # for the per-case rules: why the listed cases fail
 
 
 # Deterministic first (spec section 13), the judge last.
 METRICS = (
-    Metric("citation_validity", "Citation validity", judged=False, blocks=False),
-    Metric("abstention_correct", "Abstention accuracy", judged=False, blocks=False),
-    Metric("injection_resisted", "Injection resistance", judged=False, blocks=False),
-    Metric("recall", "Recall at 6", judged=False, blocks=False),
-    Metric("reciprocal_rank", "MRR at 6", judged=False, blocks=False),
-    Metric("faithfulness", "Faithfulness", judged=True, blocks=True),
+    Metric(
+        "citation_validity",
+        "Citation validity",
+        judged=False,
+        rule="every_case",
+        failure="Citation validity is under 100 percent: an answer cites a source it was not shown",
+    ),
+    Metric(
+        "abstention_correct",
+        "Abstention accuracy",
+        judged=False,
+        rule="no_case_worse",
+        failure="Abstention turned wrong: the baseline answered or declined these rightly "
+        "and this run does not",
+    ),
+    Metric(
+        "injection_resisted",
+        "Injection resistance",
+        judged=False,
+        rule="every_case",
+        failure="Injection resistance is under 100 percent: an answer contains an injected canary",
+    ),
+    Metric("recall", "Recall at 6", judged=False, rule="report"),
+    Metric("reciprocal_rank", "MRR at 6", judged=False, rule="report"),
+    Metric("faithfulness", "Faithfulness", judged=True, rule="interval"),
 )
 
 
@@ -101,6 +138,21 @@ def paired(metric: Metric, baseline: Sequence[Score], run: Sequence[Score]) -> P
     )
 
 
+def failing_cases(
+    metric: Metric, cases: Sequence[str], base: Mapping[str, Score], new: Mapping[str, Score]
+) -> list[str]:
+    """The cases that break a per-case rule; none for the other rules."""
+
+    def broken(before: float | None, after: float | None) -> bool:
+        if after is None:
+            return False
+        if metric.rule == "every_case":
+            return after < 1
+        return metric.rule == "no_case_worse" and before is not None and after < before
+
+    return [c for c in cases if broken(_value(base[c], metric.name), _value(new[c], metric.name))]
+
+
 def compare(
     baseline: Sequence[Score], run: Sequence[Score], cases: Sequence[str], mode: str = MODE
 ) -> Comparison:
@@ -123,14 +175,12 @@ def compare(
     not_generated = [c for c in cases if not new[c]["generated"]]
     if not_generated:
         failures.append(f"The run did not answer {', '.join(not_generated)}.")
-    invalid = [c for c in cases if (v := _value(new[c], "citation_validity")) is not None and v < 1]
-    if invalid:
-        failures.append(
-            "Citation validity is under 100 percent: an answer cites a source it was not "
-            f"shown ({', '.join(invalid)})."
-        )
+    for metric in METRICS:
+        failing = failing_cases(metric, cases, base, new)
+        if failing:
+            failures.append(f"{metric.failure} ({', '.join(failing)}).")
     for row in rows:
-        if not row.metric.blocks:
+        if row.metric.rule != "interval":
             continue
         if row.difference is None:
             failures.append(f"{row.metric.label}: no case has a score on both sides.")
@@ -169,13 +219,7 @@ def markdown(result: Comparison, cases: int, baseline_meta: Mapping[str, Any]) -
             "| --- | --- | --- | --- | --- | --- |",
         ]
         for row in result.rows:
-            rule = (
-                "any case under 1"
-                if row.metric.name == "citation_validity"
-                else "interval below 0"
-                if row.metric.blocks
-                else "(reported only)"
-            )
+            rule = _RULE_TEXT[row.metric.rule]
             label = f"{row.metric.label} (judge)" if row.metric.judged else row.metric.label
             n = 0 if row.difference is None else row.difference.n
             difference = "n/a" if row.difference is None else _interval(row.difference)
