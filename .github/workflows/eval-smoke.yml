@@ -92,6 +92,13 @@ jobs:
           name: rag-smoke
           path: ${{ env.RUN }}/rag.json
           retention-days: 30
+      # The same file in the log, kept longer than the artifact, for taking a baseline from.
+      - name: The run's scores
+        if: always() && steps.run.outcome == 'success'
+        run: |
+          echo "::group::$RUN/rag.json"
+          cat "$RUN/rag.json"
+          echo "::endgroup::"
       - name: Compare with the CI baseline
         run: |
           set -o pipefail
