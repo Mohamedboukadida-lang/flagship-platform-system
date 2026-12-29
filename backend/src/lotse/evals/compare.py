@@ -20,6 +20,9 @@ Markdown table and exits 1 when the gate fails:
 The first three are per case: deterministic, and one case is enough. Faithfulness is the
 judge's and noisy, so it needs the interval: a drop on three cases or fewer of 25 leaves
 zero inside it and passes (ADR 0018).
+
+With `--all-cases` it compares every case of the golden set in the production mode instead,
+by the same rules: the nightly run's comparison (ADR 0019).
 """
 
 import argparse
@@ -200,10 +203,12 @@ def _mean(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.3f}"
 
 
-def markdown(result: Comparison, cases: int, baseline_meta: Mapping[str, Any]) -> str:
+def markdown(
+    result: Comparison, cases: int, baseline_meta: Mapping[str, Any], title: str = "RAG smoke"
+) -> str:
     """The verdict and the table, for the job summary and for people."""
     lines = [
-        f"## RAG smoke: {'passed' if result.passed else 'failed'}",
+        f"## {title}: {'passed' if result.passed else 'failed'}",
         "",
         f"{cases} cases in `{MODE}`, each against the same case in the baseline of "
         f"{baseline_meta.get('date', '?')}. The difference is this run minus the baseline, "
@@ -235,17 +240,27 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m lotse.evals.compare", description=__doc__)
     parser.add_argument("--run", type=Path, required=True, help="the run's rag.json")
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
-    parser.add_argument("--suite", type=Path, default=suite.RAG_SMOKE)
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--suite", type=Path, default=suite.RAG_SMOKE)
+    which.add_argument(
+        "--all-cases", action="store_true", help="every case of the golden set, not a suite"
+    )
     parser.add_argument("--dataset", type=Path, default=suite.DEFAULT_DATASET)
     args = parser.parse_args(argv)
-    for path in (args.run, args.baseline, args.suite):
+    files = (args.run, args.baseline) if args.all_cases else (args.run, args.baseline, args.suite)
+    for path in files:
         if not path.is_file():
             parser.error(f"{path} is not a file")  # exit 2: no verdict, unlike a failure
-    cases = suite.load(args.suite, dataset.load(args.dataset))
+    tenants = dataset.load(args.dataset)
+    if args.all_cases:
+        cases = [case.id for tenant in tenants for case in tenant.cases]
+    else:
+        cases = suite.load(args.suite, tenants)
     baseline = json.loads(args.baseline.read_text())
     run = json.loads(args.run.read_text())
     result = compare(baseline["scores"], run["scores"], cases)
-    report = markdown(result, len(cases), baseline["meta"])
+    title = "RAG full suite" if args.all_cases else "RAG smoke"
+    report = markdown(result, len(cases), baseline["meta"], title)
     if baseline["meta"].get("dataset") != run["meta"].get("dataset"):
         report += (
             "\nThe dataset changed between the baseline and this run; cases are paired by "

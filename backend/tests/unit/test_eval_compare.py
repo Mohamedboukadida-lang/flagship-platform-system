@@ -200,3 +200,35 @@ def test_a_run_on_another_machine_is_noted_but_not_failed(
         compare.main(["--baseline", str(baseline), "--run", str(tmp_path / "rag.json")])
     assert result.value.code == 0
     assert "this run on 4 CPUs, x86_64, Another CPU" in capsys.readouterr().out
+
+
+def test_all_cases_judges_every_case_of_the_golden_set(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The nightly comparison (ADR 0019): all 160 cases in the production mode, not the suite.
+    baseline = REPO / "evals" / "baselines" / "rag.json"
+    args = ["--all-cases", "--baseline", str(baseline)]
+    args += ["--dataset", str(REPO / "evals" / "datasets" / "rag")]
+    with pytest.raises(SystemExit) as same:
+        compare.main([*args, "--run", str(baseline)])
+    assert same.value.code == 0
+    out = capsys.readouterr().out
+    assert out.startswith("## RAG full suite: passed\n")
+    assert "160 cases in `hybrid_rerank`" in out
+
+    short = json.loads(baseline.read_text())
+    short["scores"] = [
+        s for s in short["scores"] if (s["case"], s["mode"]) != ("globex-079", "hybrid_rerank")
+    ]
+    (tmp_path / "rag.json").write_text(json.dumps(short))
+    with pytest.raises(SystemExit) as failed:
+        compare.main([*args, "--run", str(tmp_path / "rag.json")])
+    assert failed.value.code == 1
+    assert "The run has no hybrid_rerank score for globex-079." in capsys.readouterr().out
+
+
+def test_all_cases_and_a_suite_together_are_a_usage_error(tmp_path: Path) -> None:
+    suite_file = REPO / "evals" / "suites" / "rag-smoke.json"
+    with pytest.raises(SystemExit) as error:
+        compare.main(["--all-cases", "--suite", str(suite_file), "--run", str(suite_file)])
+    assert error.value.code == 2
