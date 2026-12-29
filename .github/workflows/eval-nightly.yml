@@ -44,9 +44,17 @@ jobs:
       - name: Run the full suite
         id: run
         run: |
+          # One line every 10 minutes, so a log cut short by a lost runner still shows its memory and disk.
+          while sleep 600; do
+            echo "resources: $(free -m | awk '/Mem:/{print "memory used " $3 " MB, available " $7 " MB"}')," \
+              "disk free $(df -BG --output=avail / | tail -1 | tr -d ' ')," \
+              "largest $(ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "%s %d MB; ", $2, $1/1024}')"
+          done &
+          sampler=$!
           start=$(date +%s)
           uv run python -m lotse.evals.rag --out "$RUN"
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+          kill "$sampler"
         env:
           LOTSE_RERANK_MODEL_DIR: models/rerank
           LOTSE_RAG_REWRITE_SECONDS: "30"   # as in the gate (ADR 0018)
