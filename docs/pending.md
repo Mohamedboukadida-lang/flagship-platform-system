@@ -284,6 +284,14 @@ Draft slice list (2026-12-27). Confirm or reorder; each slice ends with its chec
 | ~~8~~ | ~~Gate in CI: a job for pull requests and pushes that touch `prompts/rag/`, `modules/rag/`, `llm/` or `evals/`. It starts Ollama, pulls the models, runs the smoke set and the comparison, and writes the table to the job summary. Its baseline is measured on the same kind of runner, since llama.cpp's results can differ between CPUs~~ | Done 2026-12-29 (see `docs/progress.md`) |
 | 9 | Nightly full suite, if it fits in a runner's 6 hours (otherwise the production mode only): updates the stored baseline on `main` and reports a drop. Decide after slice 8 has measured the time | One scheduled run, its time and result written down |
 
+Slice 9 plan (2026-12-29):
+
+- Owner decision: when the nightly comparison passes, the workflow commits the new baseline to `main` itself; on a regression it opens an issue (or comments on the open one) and leaves the baseline as it is. ADR 0019.
+- Time: the full suite answers 280 cases (160 in `hybrid_rerank`, 40 in each other mode). At the 50 to 60 s per answered case measured on the runners in slice 8 that is about 4.5 hours, inside the 6-hour job limit, so the full suite runs; if the first run does not fit, the production mode only.
+- `lotse.evals.compare --all-cases`: every case of the golden set, in the production mode, with the gate's rules. The other modes are stored in the baseline but do not open issues.
+- `.github/workflows/eval-nightly.yml`: on a schedule and by hand (`workflow_dispatch`), with the same setup as the gate (a shared local action: models pinned by digest, llama.cpp on AVX2, the 30 s rewrite budget) and the same cache, so a night with no change costs minutes. Baseline: `evals/baselines/rag-ci.json`; the first run, having none, becomes it. Writes to the repository (the commit, the issue) only on `main`.
+- Acceptance: one scheduled run on `main`, its time and result written down. Before the merge, one run on the branch measures the time.
+
 Notes from slice 1:
 
 - ~~For slice 2, the store keeps an allowlist of attributes~~ and the ASGI `http send` and `http receive` spans are turned off in the instrumentation (ADR 0017).

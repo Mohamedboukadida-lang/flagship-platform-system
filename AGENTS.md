@@ -46,7 +46,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Print a demo tenant's promoted candidates as draft golden-set lines | `uv run python -m lotse.evals.candidates export --tenant acme` |
 | Regression gate, RAG smoke: run the 25 cases, then compare with the baseline (needs what the baseline needs; under a minute when every case is cached) | `LOTSE_RERANK_MODEL_DIR=models/rerank uv run python -m lotse.evals.rag --cases evals/suites/rag-smoke.json --modes hybrid_rerank`, then `uv run python -m lotse.evals.compare --run evals/.runs/rag-smoke/rag.json` |
 
-CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, `make e2e`, gitleaks and `make audit`, the API and console image builds with their checks, and the Terraform and Helm checks (kubeconform included). `.github/workflows/eval-smoke.yml` runs the RAG regression gate (ADR 0018) when a change touches the paths that change answers. A change is acceptable only when these pass.
+CI (`.github/workflows/ci.yml`) runs `make check`, `make test-int`, `make console-check`, `make e2e`, gitleaks and `make audit`, the API and console image builds with their checks, and the Terraform and Helm checks (kubeconform included). `.github/workflows/eval-smoke.yml` runs the RAG regression gate (ADR 0018) when a change touches the paths that change answers. A change is acceptable only when these pass. `.github/workflows/eval-nightly.yml` runs the full suite every night and, on `main`, commits its baseline when it passes or opens an issue when it regresses (ADR 0019).
 
 Package manager: **uv** only. Python 3.12. Exact versions are in `uv.lock`; change dependencies with `uv add` or `uv lock`, never by editing the lock.
 
