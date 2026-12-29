@@ -27,7 +27,7 @@ jobs:
   rag-full:
     name: RAG full suite (160 cases against the CI baseline)
     runs-on: ubuntu-24.04
-    # About 4.5 hours with an empty cache (280 answered cases); a runner's limit is 6.
+    # About 2.5 hours with an empty cache (2 h 25 min measured); a runner's limit is 6.
     timeout-minutes: 350
     permissions:
       contents: write   # the baseline commit on main

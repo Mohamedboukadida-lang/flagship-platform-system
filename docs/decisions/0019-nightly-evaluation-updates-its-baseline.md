@@ -24,7 +24,7 @@ Status: accepted, 2026-12-29 (M4 slice 9). That a passing night commits the base
 - **The bar moves with every passing night.** A decline in steps each too small to fail would go unnoticed, since each night compares with the night before. The per-case rules do not drift (a case that turned wrong fails, and the baseline then keeps it right), but faithfulness and the reported recall can. The history of `rag-ci.json` on `main` shows every step.
 - Commits by the Actions token start no workflows, so `ci` does not run on them. They change one data file.
 - Once `main` is protected, the Actions bot must be allowed to bypass the rule, or the push fails (and the run with it).
-- About 4.5 hours of a runner when the answers have to be recomputed. Free for a public repository.
+- About 2.5 hours of a runner when the answers have to be recomputed (2 h 25 min measured on the branch). Free for a public repository.
 - Issues opened by the bot have the scores only, never content.
 - GitHub turns off schedules in a repository without activity for 60 days.
 
@@ -32,5 +32,5 @@ Status: accepted, 2026-12-29 (M4 slice 9). That a passing night commits the base
 
 - **A pull request with the new baseline:** reviewed, but its CI would not start on its own, and it needs the Actions setting.
 - **Report only:** never writes to the repository; a person commits the baseline when the bar should move. Stays an option if the moving bar turns out to hide a decline.
-- **The production mode only:** about 2.7 hours. The fallback if the full suite stops fitting into 6 hours.
+- **The production mode only:** saves the other modes' 120 answers. The fallback if the full suite stops fitting into 6 hours.
 - **Comparing every mode:** the other modes are for choosing a mode, not for production; an issue for them would be noise.

@@ -291,6 +291,7 @@ Slice 9 plan (2026-12-29):
 - `lotse.evals.compare --all-cases`: every case of the golden set, in the production mode, with the gate's rules. The other modes are stored in the baseline but do not open issues.
 - `.github/workflows/eval-nightly.yml`: on a schedule and by hand (`workflow_dispatch`), with the same setup as the gate (a shared local action: models pinned by digest, llama.cpp on AVX2, the 30 s rewrite budget) and the same cache, so a night with no change costs minutes. Baseline: `evals/baselines/rag-ci.json`; the first run, having none, becomes it. Writes to the repository (the commit, the issue) only on `main`.
 - Acceptance: one scheduled run on `main`, its time and result written down. Before the merge, one run on the branch measures the time.
+- Measured on the branch (2026-12-29): the first run lost its runner at the start of the judgements (memory, `docs/what-broke.md`). The second, on an AMD EPYC 9V45, passed in 2 h 25 min: setup 4 min, answers 98 min, judgements 42 min; 25 cases came from the gate's cache. So the full suite fits, with room. Its verdict was "no baseline yet" and, not being on `main`, it committed nothing. Since then the evaluations run llama-server without its prompt cache (`LLAMA_ARG_CACHE_RAM=0`); the first scheduled run on `main` is the first full run with it.
 
 Notes from slice 1:
 
