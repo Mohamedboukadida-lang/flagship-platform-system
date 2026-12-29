@@ -28,11 +28,15 @@ runs:
     # The runners come with different CPUs, and llama.cpp loads the CPU code for the newest
     # instruction set it finds, which changes some answers (ADR 0018). Keeping only its AVX2
     # variant makes every runner compute the same way; a missing variant stops the job.
+    # llama-server keeps up to 8 GiB of earlier prompts per model by default: in the nightly the
+    # answer model grew from 5 to 8 GB, and next to the judge model left 2 GB of the 16 GB runner
+    # free (a runner was lost there). Each case is a new prompt, so the cache is off.
     - name: Start Ollama (AVX2 code on every CPU)
       shell: bash
       run: |
         docker run -d --name ollama --network host -v ollama:/root/.ollama \
           -e OLLAMA_HOST=127.0.0.1:11434 -e OLLAMA_CONTEXT_LENGTH=8192 -e OLLAMA_NO_CLOUD=1 \
+          -e LLAMA_ARG_CACHE_RAM=0 \
           --entrypoint sh ollama/ollama:0.40.25 -c '
             cd /usr/lib/ollama && test -f libggml-cpu-haswell.so &&
             find . -maxdepth 1 -name "libggml-cpu-*.so" ! -name libggml-cpu-haswell.so -delete &&
