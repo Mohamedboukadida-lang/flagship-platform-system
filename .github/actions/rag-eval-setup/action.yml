@@ -1,0 +1,44 @@
+name: RAG evaluation setup
+description: >-
+  What the RAG evaluations in CI run on (ADR 0018): the services, the reranker, and Ollama with
+  the pinned models and llama.cpp's AVX2 code. Shared by eval-smoke and eval-nightly.
+runs:
+  using: composite
+  steps:
+    # The models take about 12 GB; the runner's preinstalled SDKs are not used here.
+    - name: Free disk space
+      shell: bash
+      run: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+        df -h /
+    - uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: true
+    - shell: bash
+      run: make setup
+    - shell: bash
+      run: make models   # the reranker, pinned revision, checked by sha256
+    - name: Start Postgres, Redis and the object store
+      shell: bash
+      run: |
+        docker compose up -d --wait postgres redis objects
+        uv run python -m lotse.core.storage ensure-bucket
+    # The version the baselines ran (values.yaml). No calls to ollama.com; the context is
+    # long enough for six sources and the answer budget (evals/README.md).
+    # The runners come with different CPUs, and llama.cpp loads the CPU code for the newest
+    # instruction set it finds, which changes some answers (ADR 0018). Keeping only its AVX2
+    # variant makes every runner compute the same way; a missing variant stops the job.
+    - name: Start Ollama (AVX2 code on every CPU)
+      shell: bash
+      run: |
+        docker run -d --name ollama --network host -v ollama:/root/.ollama \
+          -e OLLAMA_HOST=127.0.0.1:11434 -e OLLAMA_CONTEXT_LENGTH=8192 -e OLLAMA_NO_CLOUD=1 \
+          --entrypoint sh ollama/ollama:0.40.25 -c '
+            cd /usr/lib/ollama && test -f libggml-cpu-haswell.so &&
+            find . -maxdepth 1 -name "libggml-cpu-*.so" ! -name libggml-cpu-haswell.so -delete &&
+            exec /bin/ollama serve'
+        for _ in $(seq 60); do curl -fsS http://127.0.0.1:11434/api/version && exit 0; sleep 1; done
+        docker logs ollama; exit 1
+    - name: Pull the models (pinned by the digest of their weights)
+      shell: bash
+      run: python3 deploy/models/ollama_pull.py deploy/models/ollama.json
