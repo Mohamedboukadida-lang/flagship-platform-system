@@ -57,22 +57,29 @@ jobs:
           uv run python -m lotse.core.storage ensure-bucket
       # The version the baselines ran (values.yaml). No calls to ollama.com; the context is
       # long enough for six sources and the answer budget (evals/README.md).
-      - name: Start Ollama
+      # The runners come with different CPUs, and llama.cpp loads the CPU code for the newest
+      # instruction set it finds, which changes some answers (ADR 0018). Keeping only its AVX2
+      # variant makes every runner compute the same way; a missing variant stops the job.
+      - name: Start Ollama (AVX2 code on every CPU)
         run: |
           docker run -d --name ollama --network host -v ollama:/root/.ollama \
             -e OLLAMA_HOST=127.0.0.1:11434 -e OLLAMA_CONTEXT_LENGTH=8192 -e OLLAMA_NO_CLOUD=1 \
-            ollama/ollama:0.40.25
+            --entrypoint sh ollama/ollama:0.40.25 -c '
+              cd /usr/lib/ollama && test -f libggml-cpu-haswell.so &&
+              find . -maxdepth 1 -name "libggml-cpu-*.so" ! -name libggml-cpu-haswell.so -delete &&
+              exec /bin/ollama serve'
           for _ in $(seq 60); do curl -fsS http://127.0.0.1:11434/api/version && exit 0; sleep 1; done
           docker logs ollama; exit 1
       - name: Pull the models (pinned by the digest of their weights)
         run: python3 deploy/models/ollama_pull.py deploy/models/ollama.json
       # Results of earlier runs, keyed by every input (data, settings, models, prompts): an
-      # unchanged case costs nothing. A branch reads its own and main's.
+      # unchanged case costs nothing. A branch reads its own and main's. The prefix names the
+      # CPU variant, so results computed with another one are never restored.
       - uses: actions/cache/restore@v6
         with:
           path: evals/.cache/rag
-          key: rag-eval-${{ github.run_id }}
-          restore-keys: rag-eval-
+          key: rag-eval-haswell-${{ github.run_id }}
+          restore-keys: rag-eval-haswell-
       - name: Run the smoke set
         id: run
         run: |
@@ -88,7 +95,7 @@ jobs:
         if: always() && steps.run.outcome == 'success'
         with:
           path: evals/.cache/rag
-          key: rag-eval-${{ github.run_id }}
+          key: rag-eval-haswell-${{ github.run_id }}
       # Scores and settings only, never content. Commit it as the CI baseline to accept it.
       - uses: actions/upload-artifact@v7
         if: always() && steps.run.outcome == 'success'
