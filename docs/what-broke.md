@@ -10,6 +10,8 @@ Problems hit and how they were fixed. Newest first.
 
 **The 30 s budget fixed the timeout but not the flip.** On a runner with an AMD EPYC 9V45 (the baseline's has an EPYC 7763) the 3B model wrote a different rewrite for acme-056, the pipeline rejected it as unusable, and the gate failed an unchanged branch. GitHub's standard runners are not one CPU model: three appeared in eight runs. Open in `docs/pending.md`.
 
+**Pinning llama.cpp left the reranker.** llama.cpp has no setting for its CPU variant (it loads the best-scoring `libggml-cpu-*.so`), so the gate deletes all but the AVX2 one. ONNX Runtime has neither a setting nor separate files, and its 8-bit reranker gives AVX2-only and AVX-512 CPUs different scores. QEMU user mode (`qemu-x86_64 -cpu EPYC-Milan`) reproduced the 7763's numbers here, which made the reranker testable without that runner.
+
 **actionlint was given a wrong path once,** so a workflow commit was pushed before its lint ran. It passed when run afterwards.
 
 ## 2026-12-28 · M4 slice 7

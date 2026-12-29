@@ -49,7 +49,19 @@ Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
     | `m4-gate-worse` | Xeon 6975P-C | 24 min 15 s | 27 min 58 s | **failed**: acme-070, globex-072, globex-080 |
 
   - On the EPYC 9V45 the 3B model wrote a different rewrite for acme-056, which the pipeline rejected as unusable (6.2 s), so the answer abstained. No timeout this time: the `ubuntu-24.04` pool mixes CPU models (three seen in eight runs), and llama.cpp generates differently on them. The exit gate's "unchanged branch passes" therefore holds only on the baseline's CPU.
-- Not merged. Next: the owner's decision on the runner CPU (`docs/pending.md`), then merge; then slice 9 (nightly full suite).
+  - Owner decision: pin the CPU. `eval-smoke.yml` keeps only Ollama's AVX2 variant of llama.cpp (`libggml-cpu-haswell.so`) and names it in the cache prefix. Checked here: the log shows that variant loaded and no AVX-512. With the pin, against the 7763 baseline, all recomputed without a cache:
+
+    | Branch | Runner CPU | Smoke set | Job | Result |
+    | --- | --- | --- | --- | --- |
+    | `m4-gate` | Xeon 6975P-C | 23 min 8 s | 27 min 22 s | **passed**, no gate metric moved |
+    | `m4-gate-same` (test only) | EPYC 7763 | 26 min 30 s | 29 min 39 s | **passed** |
+    | `m4-gate-worse` (test only) | EPYC 9V45 | 20 min 44 s | 24 min 39 s | **failed**: acme-070, globex-072, globex-080 only |
+    | by hand, here | Xeon (AVX-512) | | | passed |
+
+    On the 9V45, acme-056's rewrite is now usable (431 ms, recall 1); unpinned it came out unusable.
+  - The reranker stays CPU-dependent, and ONNX Runtime has no setting to pin it. Reproduced here under QEMU as an EPYC-Milan (Zen 3, AVX2 only): the 8-bit model's scores differ by up to 0.73 and 7 of 25 cases order their sources differently; `session.x64quantprecision` changes nothing (the weights are unsigned); the signed 8-bit file is worse (1.01, 14 cases); the float32 file agrees to about 1e-6 and scores 10 candidates in 154 ms here (8-bit: 147 ms). Running the reranker under QEMU would pin it too, but one rerank then takes about 28 s.
+  - Not tied to the CPU: a fresh 7763 run matches the 7763 baseline in 22 of 25 cases on scores and token counts. No gate metric moved.
+- Next: slice 9 (nightly full suite).
 
 ### 2026-12-28 · M4 slice 7 (regression comparison)
 
