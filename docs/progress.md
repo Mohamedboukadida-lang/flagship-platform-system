@@ -10,7 +10,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M1 Documents and ingestion | 30 Nov to 13 Dec | Code complete, exit gate met locally; not deployed; ended a week late | A 50-page PDF becomes searchable; killing the worker mid-ingest loses nothing |
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
-| M4 Quality gate and forensics | 1 Feb to 14 Feb | In progress, started early: slices 1 to 6 of 9 done (list in `docs/pending.md`) | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
+| M4 Quality gate and forensics | 1 Feb to 14 Feb | Code complete (9 of 9 slices), started early; exit gate met in CI: a worse prompt fails the gate (slice 8), a failed trace is promoted in the end-to-end test (slice 6). A pull request is blocked only once the gate is a required check (owner setting); not deployed | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
 | M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
@@ -19,6 +19,27 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2026-12-30 · M4 slice 9 (nightly full suite)
+
+- `.github/workflows/eval-nightly.yml`: every night at 01:17 UTC and by hand, the full RAG suite (160 cases, four modes) on a standard `ubuntu-24.04` runner, then `lotse.evals.compare --all-cases` against `evals/baselines/rag-ci.json`. On `main`, a pass with changed scores commits the run as the new baseline, and a regression opens or comments on the issue "Nightly RAG evaluation regressed" and keeps the baseline (ADR 0019, the owner's choice). The log has the run's scores and, every 10 minutes, the runner's memory, disk and largest processes.
+- `lotse.evals.compare --all-cases`: the gate's rules over every case of the golden set; `--suite` and `--all-cases` exclude each other.
+- `.github/actions/rag-eval-setup`: the setup shared by the gate and the nightly (services, reranker, Ollama with the AVX2 pin, models by digest). Ollama now runs llama-server without its prompt cache (`LLAMA_ARG_CACHE_RAM=0`).
+- Verified:
+  - `make check` 512 passed (2 new); actionlint with shellcheck and gitleaks clean; 9 of 9 checks on the branch and on `main`.
+  - By hand: the baseline-commit check (same scores: nothing to commit; changed: commit), and `--all-cases` on a run missing one case (exit 1).
+  - Runs in GitHub Actions:
+
+    | Run | Machine | Full suite | Job | Result |
+    | --- | --- | --- | --- | --- |
+    | branch, first | not recorded | 2 h 6 min of answers, then the runner was lost | 2 h 10 min | failed: out of memory at the start of the judgements (inferred; `docs/what-broke.md`) |
+    | branch, with resource lines | AMD EPYC 9V45 | 2 h 21 min | 2 h 25 min | **passed**: no baseline yet; nothing committed off `main` |
+    | `main`, first scheduled ([run](https://github.com/Mohamedboukadida-lang/flagship-platform-system/actions/runs/52706952087)) | Intel Xeon 6975P-C | 3 h 21 min (answers 2 h 17 min, judgements 63 min) | 3 h 24 min | **passed**: no baseline yet; committed `rag-ci.json` (9614f25, by the Actions bot) |
+
+  - The scheduled run was due at 01:17 UTC and started at 07:54. Without the prompt cache its answer model stayed at 5.2 GB (the branch run's grew from 5.7 to 8.2 GB); at the switch to the judge 2.5 GB of 16 were free.
+  - The new baseline in `hybrid_rerank`: citation validity 1.000 (135 answers), abstention accuracy 0.969 (160), injection resistance 1.000 (8), recall at 6 0.979 and MRR at 6 0.963 (140), faithfulness 0.952 (135). Compared with itself it passes with zero differences.
+- Not verified: a night that compares with a baseline (the second scheduled run is the first), a regression issue being opened (the step has not run), and a commit when `main` is protected.
+- Next: M4 is code complete. M5 (text-to-SQL) is next; the open risks of slice 9 are in `docs/pending.md`.
 
 ### 2026-12-28 · M4 slice 8 (the gate in CI)
 

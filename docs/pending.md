@@ -282,7 +282,7 @@ Draft slice list (2026-12-27). Confirm or reorder; each slice ends with its chec
 | ~~6~~ | ~~Forensics page in the console (`/traces`): trace list with filters, span waterfall, tokens and cost per span, failure badges, the first failing span marked, the promote button~~ | Done 2026-12-28 (see `docs/progress.md`) |
 | ~~7~~ | ~~Regression comparison: `lotse.evals.compare` pairs each case with the stored baseline and computes a paired bootstrap interval of the difference; deterministic metrics first. A fixed smoke set of 25 cases from the test split, stratified by category and tenant. Fails when citation validity is under 100 percent or the faithfulness interval lies fully below zero. ADR 0018 (the gate's rules and where it runs)~~ | Done 2026-12-28 (see `docs/progress.md`); the injection and abstention rules added by the owner |
 | ~~8~~ | ~~Gate in CI: a job for pull requests and pushes that touch `prompts/rag/`, `modules/rag/`, `llm/` or `evals/`. It starts Ollama, pulls the models, runs the smoke set and the comparison, and writes the table to the job summary. Its baseline is measured on the same kind of runner, since llama.cpp's results can differ between CPUs~~ | Done 2026-12-29 (see `docs/progress.md`) |
-| 9 | Nightly full suite, if it fits in a runner's 6 hours (otherwise the production mode only): updates the stored baseline on `main` and reports a drop. Decide after slice 8 has measured the time | One scheduled run, its time and result written down |
+| ~~9~~ | ~~Nightly full suite, if it fits in a runner's 6 hours (otherwise the production mode only): updates the stored baseline on `main` and reports a drop. Decide after slice 8 has measured the time~~ | Done 2026-12-30 (see `docs/progress.md`); committing the baseline to `main` was the owner's choice |
 
 Slice 9 plan (2026-12-29):
 
@@ -292,6 +292,13 @@ Slice 9 plan (2026-12-29):
 - `.github/workflows/eval-nightly.yml`: on a schedule and by hand (`workflow_dispatch`), with the same setup as the gate (a shared local action: models pinned by digest, llama.cpp on AVX2, the 30 s rewrite budget) and the same cache, so a night with no change costs minutes. Baseline: `evals/baselines/rag-ci.json`; the first run, having none, becomes it. Writes to the repository (the commit, the issue) only on `main`.
 - Acceptance: one scheduled run on `main`, its time and result written down. Before the merge, one run on the branch measures the time.
 - Measured on the branch (2026-12-29): the first run lost its runner at the start of the judgements (memory, `docs/what-broke.md`). The second, on an AMD EPYC 9V45, passed in 2 h 25 min: setup 4 min, answers 98 min, judgements 42 min; 25 cases came from the gate's cache. So the full suite fits, with room. Its verdict was "no baseline yet" and, not being on `main`, it committed nothing. Since then the evaluations run llama-server without its prompt cache (`LLAMA_ARG_CACHE_RAM=0`); the first scheduled run on `main` is the first full run with it.
+- The first scheduled run (2026-12-30) passed in 3 h 24 min on an Intel Xeon 6975P-C, with no baseline yet, and committed `evals/baselines/rag-ci.json`. Without the prompt cache the answer model stayed at 5.2 GB.
+
+Notes from slice 9:
+
+- When the judge model loads, the answer model is still loaded for Ollama's 5 minutes of keep-alive: 13.2 GB of the runner's 16 GB were in use, 2.5 GB available. The margin no longer shrinks during a run, but a bigger model in either tier would exhaust it. Then unload the answer model before the judgements (`keep_alive` 0 on its last call) or run the judge in its own step.
+- Scheduled runs start late: the first, set for 01:17 UTC, started at 07:54 (GitHub does not promise a start time). A run of up to 3.5 hours still ends the same day.
+- The full suite took 2 h 21 min on an AMD EPYC 9V45 and 3 h 21 min on an Intel Xeon 6975P-C. On the slower machine the 350-minute timeout leaves room for about 70 percent more work, if time grows with the number of answers (an estimate); when the golden set grows past that, switch to the production mode only (ADR 0019).
 
 Notes from slice 1:
 
@@ -372,3 +379,5 @@ Cut order if time runs short: the nightly suite (slice 9), then the forensics di
 
 - Branch protection on `main` with the `ci` jobs required (six since M3 slice 2: the new one is "Console types, lint, tests and build")
 - Secret scanning and push protection in Settings, Code security
+- With branch protection: make "RAG smoke (25 cases against the CI baseline)" a required check too (it then blocks a worse prompt in a pull request), and let the GitHub Actions bot bypass the rule, or the nightly's baseline commit fails (ADR 0019)
+- Delete the merged test branches `m4-gate-same`, `m4-gate-worse` and `m4-nightly` (the build session cannot)
