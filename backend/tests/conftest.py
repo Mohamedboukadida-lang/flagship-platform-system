@@ -5,6 +5,7 @@ Unit tests need no services. Integration and isolation tests need Postgres and R
 """
 
 import asyncio
+import base64
 import json
 import os
 import threading
@@ -45,6 +46,9 @@ S3_ACCESS_KEY = os.environ.get("LOTSE_TEST_S3_ACCESS_KEY", "lotse_s3_dev")
 S3_SECRET_KEY = os.environ.get("LOTSE_TEST_S3_SECRET_KEY", "lotse_s3_dev_secret")
 S3_BUCKET = "lotse-test"
 TEST_DB = "lotse_test"
+
+# A fixed key for the local crypto provider: test data only, never a real tenant's.
+CRYPTO_TEST_KEY = base64.b64encode(bytes(range(32))).decode()
 
 ISSUER = "http://issuer.test/realms/lotse"
 AUDIENCE = "lotse-api"
@@ -178,6 +182,7 @@ def make_settings(jwks: Jwks, **overrides: Any) -> Settings:
         "oidc_jwks_url": jwks.url,
         "oidc_audience": AUDIENCE,
         "prompts_dir": BACKEND.parent / "prompts",  # whatever directory pytest runs from
+        "crypto_local_key": CRYPTO_TEST_KEY,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)

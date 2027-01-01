@@ -266,6 +266,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/data-sources/role-script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Role Script
+         * @description The SQL that creates the read-only role for `database`, with `SELECT` on each `view`
+         *     ("schema.view"). The admin runs it, then sets the password with psql's `\password`.
+         */
+        get: operations["role_script_v1_data_sources_role_script_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/data-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sources
+         * @description The tenant's data sources, oldest first. Pass `next_cursor` back as `cursor`.
+         */
+        get: operations["list_sources_v1_data_sources_get"];
+        put?: never;
+        /**
+         * Connect
+         * @description Connects a tenant database: the address is checked, the role must be unable to
+         *     write, and its visible schema is read. Refused with 422 `data_source_refused` and a
+         *     `reason`. The connection details are stored encrypted and never returned.
+         */
+        post: operations["connect_v1_data_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/data-sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Source
+         * @description One data source with the tables and views its role could see when it was connected.
+         */
+        get: operations["get_source_v1_data_sources__source_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Source
+         * @description Deletes the source and its verified examples. The audit log keeps the record.
+         */
+        delete: operations["delete_source_v1_data_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -358,6 +429,112 @@ export interface components {
             items: components["schemas"]["CollectionOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** ColumnOut */
+        ColumnOut: {
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Nullable */
+            nullable: boolean;
+        };
+        /**
+         * DataSourceCreate
+         * @description A tenant database, reached through the read-only role the role script creates.
+         */
+        DataSourceCreate: {
+            /** Name */
+            name: string;
+            /** Host */
+            host: string;
+            /**
+             * Port
+             * @default 5432
+             */
+            port?: number;
+            /** Database */
+            database: string;
+            /** User */
+            user: string;
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
+            /**
+             * Tls
+             * @default require
+             * @enum {string}
+             */
+            tls?: "require" | "disable";
+        };
+        /** DataSourceOut */
+        DataSourceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
+            /** Table Count */
+            table_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Tables */
+            tables: components["schemas"]["TableOut"][];
+        };
+        /** DataSourcePage */
+        DataSourcePage: {
+            /** Items */
+            items: components["schemas"]["DataSourceSummary"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * DataSourceSummary
+         * @description A connected source. Where it is and how it logs in are never shown: they exist only
+         *     as ciphertext, and decrypted only inside the source's pool.
+         */
+        DataSourceSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
+            /** Table Count */
+            table_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** DocumentCreate */
         DocumentCreate: {
@@ -525,6 +702,11 @@ export interface components {
              */
             note?: string;
         };
+        /** RoleScript */
+        RoleScript: {
+            /** Script */
+            script: string;
+        };
         /** SpanEventOut */
         SpanEventOut: {
             /** Name */
@@ -579,6 +761,20 @@ export interface components {
             };
             /** Events */
             events: components["schemas"]["SpanEventOut"][];
+        };
+        /** TableOut */
+        TableOut: {
+            /** Schema */
+            schema: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "table" | "view" | "foreign";
+            /** Columns */
+            columns: components["schemas"]["ColumnOut"][];
         };
         /**
          * TenantList
@@ -1333,6 +1529,175 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CandidateOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    role_script_v1_data_sources_role_script_get: {
+        parameters: {
+            query: {
+                role: string;
+                database: string;
+                view: string[];
+            };
+            header?: {
+                "X-Tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleScript"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_v1_data_sources_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                "X-Tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSourcePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connect_v1_data_sources_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "X-Tenant"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataSourceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_v1_data_sources__source_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant"?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_source_v1_data_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Tenant"?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

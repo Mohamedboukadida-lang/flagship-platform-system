@@ -303,6 +303,14 @@ class Keyring:
             self._cache.popitem(last=False)
 
 
+def key_configured(settings: Settings) -> bool:
+    """Whether the settings name the key their provider needs. The API builds no keyring
+    without it, and the routes that need one answer 503."""
+    if settings.crypto_provider == "kms":
+        return bool(settings.crypto_kms_key_id)
+    return settings.crypto_local_key is not None
+
+
 def build_keyring(settings: Settings) -> Keyring:
     """The keyring the settings describe. Refuses to build without the provider's key."""
     if settings.crypto_provider == "kms":

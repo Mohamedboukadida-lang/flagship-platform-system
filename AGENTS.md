@@ -61,7 +61,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - The tests drop and recreate a database named `lotse_test` on the Postgres at `127.0.0.1:5432`. They never touch `lotse`.
 - `make e2e` drops and recreates `lotse_e2e` on the same server, and binds the ports 5173, 8000, 11500 and 18080 (stop the Vite dev server and `make run` first).
 - `python -m lotse.evals.rag` drops and recreates `lotse_eval` on the same server, and refuses the app's own database name.
-- `make shop` drops and rebuilds the schemas of `lotse_shop` on the same server and resets its reader roles' passwords to `LOTSE_SHOP_READER_PASSWORD`. The integration tests build `lotse_shop_test` and create and drop roles named `lotse_test_reader_*`.
+- `make shop` drops and rebuilds the schemas of `lotse_shop` on the same server and resets its reader roles' passwords to `LOTSE_SHOP_READER_PASSWORD`. The integration tests build `lotse_shop_test` and `lotse_shop_ds_test` and create and drop roles named `lotse_test_*`.
 - `docker compose down -v` deletes the local database.
 - Changing or losing `LOTSE_CRYPTO_LOCAL_KEY` makes every tenant secret stored under it unreadable. Set it once per environment (`uv run python -m lotse.core.crypto new-local-key`) and never commit it.
 - Migrations and the seed connect as the Postgres superuser, which bypasses row-level security. Never use that connection in a request path.
@@ -106,7 +106,9 @@ In use: Python 3.12 with uv, FastAPI, Pydantic v2, SQLAlchemy 2 async on asyncpg
 
 Object store: S3 in AWS, RustFS locally and in CI (boto3, only in `core/storage.py`; the other boto3 user is `core/crypto.py`, for KMS).
 
-Tenant secrets: envelope encryption in `core/crypto.py` (ADR 0020), a data key per tenant in `tenant_keys`, wrapped by KMS in AWS and by `LOTSE_CRYPTO_LOCAL_KEY` elsewhere.
+Tenant secrets: envelope encryption in `core/crypto.py` (ADR 0020), a data key per tenant in `tenant_keys`, wrapped by KMS in AWS and by `LOTSE_CRYPTO_LOCAL_KEY` elsewhere. Without a key the API starts and the data-source routes answer 503.
+
+Tenant databases (M5): reached only through `core/external_db.py`, which checks every address a host resolves to (non-global addresses are refused unless inside `LOTSE_DATASOURCE_ALLOWED_NETWORKS`), connects to the checked address and keeps driver errors to a sqlstate or a fixed reason.
 
 Ollama serves every model tier (ADR 0009). On the demo it runs in the chart (`templates/ollama.yaml`, ADR 0015). It is not in `compose.yaml`: locally it runs by hand for evaluations (`evals/README.md`).
 
@@ -118,7 +120,7 @@ Planned by the spec, not installed yet: LangGraph.
 
 ```
 backend/src/lotse/   main.py (API), worker.py (jobs), settings.py
-  core/              db, auth, errors, ids, tracing, ratelimit, idempotency, jobs, events, audit, crypto
+  core/              db, auth, errors, ids, tracing, ratelimit, idempotency, jobs, events, audit, crypto, external_db
   llm/               the only package that talks to model endpoints
   guardrails/
   modules/<name>/    models.py, schemas.py, service.py, api.py
@@ -137,7 +139,7 @@ docs/                decisions/ (ADRs), runbooks/, progress.md, pending.md
 - Modular monolith: one API image, one worker image, shared packages, one PostgreSQL database.
 - `service.py` holds logic, takes a database session and a `Principal`, and imports no web framework. `api.py` is a thin router.
 - Modules call each other through `service.py` functions only, never through each other's tables.
-- Only `llm/` talks to model endpoints. Only `core/db.py` creates sessions. Enforced by import-linter contracts in `pyproject.toml` (for `llm/`: only `llm/client.py` may import httpx).
+- Only `llm/` talks to model endpoints. Only `core/db.py` creates sessions. Only `core/db.py` (the platform's database) and `core/external_db.py` (tenants' databases) import asyncpg. Enforced by import-linter contracts in `pyproject.toml` (for `llm/`: only `llm/client.py` may import httpx).
 - Every table carries `tenant_id` with a forced row-level security policy named `tenant_isolation`, except `tenants` and the platform tables listed in spec section 5. Platform tables get no grant to `lotse_app`; they are reached through `SECURITY DEFINER` functions granted to `lotse_platform` (ADR 0002). A new tenant table ships with its policy and an isolation test in the same change.
 - Tenant context is set in exactly one place (the tenant session factory), transaction-local.
 - The API never does slow work: anything over a few seconds becomes a job. Jobs are at-least-once, so every handler is idempotent. One exception: a chat turn runs as a background task in the API and streams through Redis (ADR 0011).

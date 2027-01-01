@@ -9,7 +9,7 @@ from opentelemetry import trace
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from lotse.core import db, storage, traces
+from lotse.core import crypto, db, external_db, storage, traces
 from lotse.core.auth import TokenVerifier
 from lotse.core.events import EventStreams
 from lotse.core.idempotency import Idempotency
@@ -39,6 +39,9 @@ class Resources:
     gateway: Gateway
     embeddings: Embeddings
     trace_writer: traces.TraceWriter
+    # None when the settings name no key: the routes that need it answer 503.
+    keyring: crypto.Keyring | None = None
+    external_pools: external_db.Pools
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -61,6 +64,16 @@ class Resources:
                 threads=settings.rerank_threads,
             )
             self.reranker = self._local_reranker = LocalReranker(encoder)
+        # A key that is set but malformed stops startup; no key leaves data sources off.
+        if crypto.key_configured(settings):
+            self.keyring = crypto.build_keyring(settings)
+        else:
+            log.warning("no crypto key: data sources are not available")
+        self.external_pools = external_db.Pools(
+            allowed=settings.datasource_allowed_networks,
+            timeout=settings.datasource_connect_timeout_seconds,
+            size=settings.datasource_pool_size,
+        )
         self.verifier = TokenVerifier(
             jwks_url=settings.oidc_jwks_url,
             issuer=settings.oidc_issuer,
@@ -126,6 +139,7 @@ class Resources:
             await self._writer
         for client in self._clients:
             await client.aclose()
+        await self.external_pools.close()
         if self._local_reranker is not None:
             self._local_reranker.close()
         await self.platform_db.close()

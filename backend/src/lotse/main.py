@@ -11,6 +11,7 @@ from lotse.core.errors import install_error_handlers
 from lotse.core.middleware import RequestContextMiddleware
 from lotse.core.resources import Resources
 from lotse.modules.chat import api as chat_api
+from lotse.modules.datasources import api as datasources_api
 from lotse.modules.documents import api as documents_api
 from lotse.modules.tenancy import api as tenancy_api
 from lotse.modules.traces import api as traces_api
@@ -51,4 +52,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(documents_api.router, prefix=f"{prefix}/v1")
     app.include_router(chat_api.router, prefix=f"{prefix}/v1")
     app.include_router(traces_api.router, prefix=f"{prefix}/v1")
+    app.include_router(datasources_api.router, prefix=f"{prefix}/v1")
     return app
