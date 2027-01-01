@@ -30,6 +30,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Migrations | `make migrate` |
 | Delete spans older than the retention period (the chart runs it daily) | `uv run python -m lotse.core.traces prune` |
 | Demo tenants and users | `make seed` |
+| Demo shop database for text-to-SQL and its reader roles `shop_reader_acme`, `shop_reader_globex` (rebuilt each run) | `make shop` |
 | A new local key for tenant secrets (set once as `LOTSE_CRYPTO_LOCAL_KEY`) | `uv run python -m lotse.core.crypto new-local-key` |
 | Run the API | `make run`, then `http://localhost:8000/docs` |
 | Run the job worker | `make worker` (SIGTERM or Ctrl+C lets running jobs finish) |
@@ -60,11 +61,12 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - The tests drop and recreate a database named `lotse_test` on the Postgres at `127.0.0.1:5432`. They never touch `lotse`.
 - `make e2e` drops and recreates `lotse_e2e` on the same server, and binds the ports 5173, 8000, 11500 and 18080 (stop the Vite dev server and `make run` first).
 - `python -m lotse.evals.rag` drops and recreates `lotse_eval` on the same server, and refuses the app's own database name.
+- `make shop` drops and rebuilds the schemas of `lotse_shop` on the same server and resets its reader roles' passwords to `LOTSE_SHOP_READER_PASSWORD`. The integration tests build `lotse_shop_test` and create and drop roles named `lotse_test_reader_*`.
 - `docker compose down -v` deletes the local database.
 - Changing or losing `LOTSE_CRYPTO_LOCAL_KEY` makes every tenant secret stored under it unreadable. Set it once per environment (`uv run python -m lotse.core.crypto new-local-key`) and never commit it.
 - Migrations and the seed connect as the Postgres superuser, which bypasses row-level security. Never use that connection in a request path.
 - Role passwords are set once, when the Postgres volume is first created. Changing them in `.env` afterwards does nothing.
-- `make setup` copies `.env.example` only when `.env` is missing. After pulling a change that adds variables (the `LOTSE_S3_*` ones, for example), copy the new lines yourself or `make up` fails.
+- `make setup` copies `.env.example` only when `.env` is missing. After pulling a change that adds variables (the `LOTSE_S3_*` ones, for example), copy the new lines yourself or `make up` fails; without `LOTSE_SHOP_READER_PASSWORD`, `make shop` fails.
 - Routers declare the tenant session as `db.TenantSession`, never `Depends(tenant_session)`: the default scope of a dependency with `yield` commits after the response is sent.
 - Object keys go through `storage.object_key(tenant_id, ...)`. Never build a key by hand: every storage call checks the tenant prefix.
 - The console keeps tokens in memory only: `oidcSettings` sets an in-memory user store, because oidc-client-ts defaults to `sessionStorage`. `src/auth/storage.test.tsx` fails if a token reaches web storage.

@@ -11,7 +11,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Code complete (9 of 9 slices), started early; exit gate met in CI: a worse prompt fails the gate (slice 8), a failed trace is promoted in the end-to-end test (slice 6). A pull request is blocked only once the gate is a required check (owner setting); not deployed | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
-| M5 Text-to-SQL | 22 Feb to 7 Mar | Started early: 1 of 12 slices (envelope encryption); KMS part not applied | Adversarial suite: zero writes, zero out-of-scope reads |
+| M5 Text-to-SQL | 22 Feb to 7 Mar | Started early: 2 of 12 slices (envelope encryption, tables and demo database); KMS part not applied | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
 | M8 Hardening and launch | 12 Apr to 18 Apr | Not started | Quality targets from spec section 1 measured and published |
@@ -19,6 +19,20 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2027-01-01 · M5 slice 2 (tables and the demo database)
+
+- Migration 0013: `data_sources` (name unique per tenant, status, `dsn_ciphertext`, reflected schema, schema docs and allowlist as capped JSON objects), `sql_examples` (question, SQL and a `vector(768)` embedding per source, deleted with it) and `audit_log` (select and insert only for `lotse_app`), each under `tenant_isolation`. Two departures from the spec's sketch of `audit_log`, both in the migration's docstring: a UUIDv7 id instead of an identity, and a cascading foreign key to `tenants`, because its detail will hold a tenant's questions and SQL.
+- `modules/datasources/reader_role.py`: the script a tenant admin runs to create the read-only role (layer 1). It creates the role if missing, with no privileges of its own, a connection limit of 5, read-only by default, 5 s statement and 10 s idle-in-transaction timeouts, `search_path` on the views' schemas (queries name views without a schema), and `SELECT` on the chosen views only. No password: the admin sets it with `\password`. Names are checked against a strict pattern.
+- `make shop` (`lotse/shop.py`): `lotse_shop` with `PUBLIC`'s rights revoked, synthetic customers, products, orders and order items from a fixed seed (numpy's generator), `shop.staff_notes` with a canary value, and `reporting` views (customers without the email). Reader roles made by the script above: `shop_reader_acme` reads every view, `shop_reader_globex` all but customers. New setting `LOTSE_SHOP_READER_PASSWORD`.
+- Verified:
+  - `make check`: 569 passed (32 new). `make test-int`: 390 passed, 7 skipped (40 new: 13 isolation tests for the three tables, 27 on the shop as its readers). `make audit` and gitleaks clean.
+  - As the readers, with read-only switched off first: the canary table, the base tables, the email column, inserts, updates and deletes through the views, `CREATE TABLE`, `CREATE SCHEMA` and temporary tables are refused; globex is refused the customers view; a role without a grant cannot connect. A second build gives the same data.
+  - Mutation checks, each reverted: with `UPDATE, DELETE` granted on `audit_log`, its two tests fail; with `PUBLIC`'s database rights left in place, the temporary-table, create-schema and connect tests fail.
+  - `make shop` twice on the local stack (200 customers, 20 products, 1,500 orders, 3,744 order items); by hand with psql: the globex reader is refused the customers and the acme reader the `shop` schema and the `lotse` database.
+  - Migration 0013 down to 0012 (the three tables gone) and back to head.
+- Not verified: anything against a tenant's own database server (slice 3 connects to one).
+- Next: slice 3 (connecting a data source: SSRF guard, the write probe, schema reflection, storing the encrypted DSN).
 
 ### 2027-01-01 · M5 slice 1 (envelope encryption)
 
