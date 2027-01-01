@@ -1,6 +1,7 @@
 # Tenant files: one private bucket. Keys are `tenants/<tenant id>/...`; the application builds
 # them in one place (core/storage.py) and checks the tenant prefix on every call.
-# The backup bucket and the KMS key join with the milestones that use them.
+# The KMS key wraps each tenant's data key for its secrets (ADR 0020).
+# The backup bucket joins with the milestone that uses it.
 
 variable "name" {
   type = string
@@ -30,7 +31,7 @@ variable "noncurrent_days" {
 resource "aws_s3_bucket" "files" {
   #checkov:skip=CKV_AWS_18:Access logging needs a second bucket; CloudTrail data events can be enabled instead when needed
   #checkov:skip=CKV_AWS_144:Cross-region replication is out of proportion for a demo
-  #checkov:skip=CKV_AWS_145:SSE-S3 for now; the KMS key arrives with data-source secrets (M5), see ADR 0008
+  #checkov:skip=CKV_AWS_145:SSE-S3 is enough for files; the KMS key is for tenant secrets only (ADR 0020), and each S3 request on it would be a KMS request
   #checkov:skip=CKV2_AWS_62:Nothing consumes bucket events yet
   bucket = "${var.name}-files-${var.account_id}"
 
@@ -135,6 +136,44 @@ resource "aws_s3_bucket_policy" "files" {
   depends_on = [aws_s3_bucket_public_access_block.files]
 }
 
+# --- Tenant data keys (ADR 0020) -----------------------------------------------------------
+
+# Wraps each tenant's data key; the application asks with an encryption context that names the
+# tenant, and the node's role may use the key only that way (modules/node). Deleting the key
+# would make every stored secret unreadable: it is kept, and a deletion waits 30 days.
+resource "aws_kms_key" "app" {
+  description             = "${var.name}: wraps tenant data keys (ADR 0020)"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+  policy                  = data.aws_iam_policy_document.app_key.json
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_kms_alias" "app" {
+  name          = "alias/${var.name}-app"
+  target_key_id = aws_kms_key.app.key_id
+}
+
+# AWS's default key policy: the account's IAM policies decide who may use the key. Without it
+# nobody, the account included, could manage the key again.
+data "aws_iam_policy_document" "app_key" {
+  #checkov:skip=CKV_AWS_109:In a key policy the resource "*" is this key, and the principal is the account itself
+  #checkov:skip=CKV_AWS_111:As above: the account's IAM policies grant the actual use
+  #checkov:skip=CKV_AWS_356:As above
+  statement {
+    sid       = "AccountIam"
+    actions   = ["kms:*"]
+    resources = ["*"]
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${var.account_id}:root"]
+    }
+  }
+}
+
 output "files_bucket" {
   value = aws_s3_bucket.files.bucket
 }
@@ -146,4 +185,12 @@ output "files_bucket_arn" {
 output "upload_origin" {
   description = "The one origin browsers may upload from"
   value       = var.upload_origin
+}
+
+output "kms_key_arn" {
+  value = aws_kms_key.app.arn
+}
+
+output "kms_key_alias" {
+  value = aws_kms_alias.app.name
 }

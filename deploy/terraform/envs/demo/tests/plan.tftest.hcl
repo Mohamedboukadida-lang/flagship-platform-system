@@ -145,6 +145,21 @@ run "files_bucket_is_private_versioned_and_encrypted" {
     condition     = toset(one(data.aws_iam_policy_document.tls_only.statement[0].condition).values) == toset(["false"])
     error_message = "The bucket policy must refuse requests without TLS."
   }
+  assert {
+    condition     = aws_kms_key.app.enable_key_rotation && aws_kms_key.app.deletion_window_in_days == 30
+    error_message = "The tenant data-key key rotates, and a deletion waits 30 days (ADR 0020)."
+  }
+  assert {
+    condition     = aws_kms_alias.app.name == "alias/lotse-demo-app"
+    error_message = "The key's alias names the deployment."
+  }
+  assert {
+    condition = (
+      length(data.aws_iam_policy_document.app_key.statement) == 1 &&
+      toset(flatten([for p in data.aws_iam_policy_document.app_key.statement[0].principals : p.identifiers])) == toset(["arn:aws:iam::000000000000:root"])
+    )
+    error_message = "The key policy hands the key to the account's IAM and to nobody else."
+  }
 }
 
 run "node_gives_pods_the_files_bucket_and_nothing_wider" {
@@ -169,6 +184,7 @@ run "node_gives_pods_the_files_bucket_and_nothing_wider" {
     secret_name         = "lotse-demo-app"
     files_bucket        = "lotse-demo-files-000000000000"
     files_bucket_arn    = "arn:aws:s3:::lotse-demo-files-000000000000"
+    kms_key_arn         = "arn:aws:kms:eu-central-1:000000000000:key/00000000-0000-0000-0000-000000000000"
   }
 
   assert {
@@ -202,6 +218,27 @@ run "node_gives_pods_the_files_bucket_and_nothing_wider" {
       if anytrue([for a in s.actions : startswith(a, "s3:")]) && !contains(["TenantFiles", "TenantFilesList"], s.sid)
     ]) == 0
     error_message = "No other statement may grant S3 actions."
+  }
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.node.statement : (
+        toset(s.actions) == toset(["kms:GenerateDataKey", "kms:Decrypt"]) &&
+        toset(s.resources) == toset([var.kms_key_arn]) &&
+        toset([for c in s.condition : "${c.test} ${c.variable} ${join(",", sort(c.values))}"]) == toset([
+          "StringEquals kms:EncryptionContext:purpose data-key",
+          "Null kms:EncryptionContext:tenant_id false",
+          "ForAllValues:StringEquals kms:EncryptionContextKeys purpose,tenant_id",
+        ])
+      ) if s.sid == "TenantDataKeys"
+    ]) && length([for s in data.aws_iam_policy_document.node.statement : s if s.sid == "TenantDataKeys"]) == 1
+    error_message = "Data keys: GenerateDataKey and Decrypt on the one key, only with a tenant and the data-key purpose (ADR 0020)."
+  }
+  assert {
+    condition = length([
+      for s in data.aws_iam_policy_document.node.statement : s
+      if anytrue([for a in s.actions : startswith(a, "kms:")]) && s.sid != "TenantDataKeys"
+    ]) == 0
+    error_message = "No other statement may grant KMS actions."
   }
 }
 

@@ -59,6 +59,11 @@ variable "files_bucket_arn" {
   type = string
 }
 
+variable "kms_key_arn" {
+  description = "The KMS key that wraps tenant data keys (ADR 0020)"
+  type        = string
+}
+
 data "aws_ssm_parameter" "ubuntu" {
   name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 }
@@ -134,6 +139,29 @@ data "aws_iam_policy_document" "node" {
     sid       = "TenantFilesList"
     actions   = ["s3:ListBucket"]
     resources = [var.files_bucket_arn]
+  }
+
+  # Envelope encryption (ADR 0020): the API makes and opens tenant data keys, on this key
+  # only, and only with an encryption context of exactly a tenant id and the data-key purpose.
+  statement {
+    sid       = "TenantDataKeys"
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    resources = [var.kms_key_arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:purpose"
+      values   = ["data-key"]
+    }
+    condition {
+      test     = "Null"
+      variable = "kms:EncryptionContext:tenant_id"
+      values   = ["false"]
+    }
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "kms:EncryptionContextKeys"
+      values   = ["purpose", "tenant_id"]
+    }
   }
 }
 

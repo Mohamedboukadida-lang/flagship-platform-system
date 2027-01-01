@@ -1,5 +1,5 @@
 # The demo environment: one k3s node in eu-central-1 and what it needs to be deployed to.
-# The KMS key and the backup bucket join with the milestones that use them.
+# The backup bucket joins with the milestone that uses it.
 
 data "aws_caller_identity" "current" {}
 
@@ -42,6 +42,7 @@ module "node" {
   secret_name         = module.secrets.name
   files_bucket        = module.storage.files_bucket
   files_bucket_arn    = module.storage.files_bucket_arn
+  kms_key_arn         = module.storage.kms_key_arn
 }
 
 module "github_oidc" {

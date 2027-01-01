@@ -6,7 +6,7 @@ Rules: never use root credentials. Read every `terraform plan` before `apply`. N
 
 ## What it costs
 
-One `m7i.xlarge` (16 GiB, needed for the models, ADR 0015) with a 50 GB disk and an Elastic IP. On demand it costs about 0.24 USD an hour (third-party price trackers, 2026-12-26; check the AWS price list before the first apply), so about 176 USD a month running all the time. **Keep it stopped outside demo hours** ("Stop and start" below): the disk and the address cost about 8 USD a month on their own (estimate), which leaves roughly 90 running hours under the default budget. A budget alarm emails at 80 percent of `monthly_budget_usd` (default 30).
+One `m7i.xlarge` (16 GiB, needed for the models, ADR 0015) with a 50 GB disk and an Elastic IP. On demand it costs about 0.24 USD an hour (third-party price trackers, 2026-12-26; check the AWS price list before the first apply), so about 176 USD a month running all the time. **Keep it stopped outside demo hours** ("Stop and start" below): the disk and the address cost about 8 USD a month on their own (estimate), and the KMS key for tenant secrets (ADR 0020) about 1 USD a month, plus 1 USD a month for each of its first two yearly rotations, and requests at a few cents per 10,000 (from memory of the AWS price list, 2026-12-30; check it). That leaves roughly 85 running hours under the default budget. The key stays when the demo is destroyed (`prevent_destroy`), so it is billed until it is deleted by hand. A budget alarm emails at 80 percent of `monthly_budget_usd` (default 30).
 
 ## 1. State bucket (once per AWS account)
 
@@ -123,13 +123,13 @@ The address, the disk and the cluster state survive. Pods restart from images ca
 
 ## Tear down
 
-The files bucket carries `prevent_destroy`, so a plain `destroy` refuses to run. Destroy everything else:
+The files bucket and the KMS key (both in `module.storage`) carry `prevent_destroy`, so a plain `destroy` refuses to run. Destroy everything else:
 
 ```bash
 terraform -chdir=deploy/terraform/envs/demo destroy -target=module.node -target=module.github_oidc -target=module.registry -target=module.secrets -target=module.network -target=aws_route53_record.demo -target=aws_budgets_budget.monthly
 ```
 
-This deletes the node and its database; tenant files stay in the bucket, and the next `apply` uses it again. ECR repositories that still hold images block the destroy; empty them first. Never destroy `bootstrap`.
+This deletes the node and its database; tenant files stay in the bucket and the key stays in KMS, and the next `apply` uses both again. The data keys it wrapped were in the database, so secrets stored before the destroy are gone with it. ECR repositories that still hold images block the destroy; empty them first. Never destroy `bootstrap`.
 
 ## Known limits
 

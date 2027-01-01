@@ -33,3 +33,8 @@ output "files_bucket" {
   description = "Tenant files; the release passes it to the chart"
   value       = module.storage.files_bucket
 }
+
+output "kms_key_arn" {
+  description = "LOTSE_CRYPTO_KMS_KEY_ID for the API (ADR 0020)"
+  value       = module.storage.kms_key_arn
+}
