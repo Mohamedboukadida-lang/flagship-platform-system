@@ -36,3 +36,5 @@ Status: accepted, 2026-12-30 (M5 slice 1). Decided in the build session from spe
 - **A platform table for wrapped keys** behind `SECURITY DEFINER` functions: protects nothing more (a wrapped key needs the provider anyway) and needs a second connection on every encryption.
 - **pgcrypto in the database:** the key would travel to the database with every query and could reach its logs.
 - **AWS Encryption SDK:** a new dependency doing the same envelope with more formats than needed.
+
+Update 2027-01-01 (M5 slice 3): the API builds the keyring only when its provider's key is set. Without a key it starts and the data-source routes answer 503 `not_configured`, so a deployment without data sources needs no key; a key that is set but malformed still stops startup.

@@ -2,6 +2,10 @@
 
 Problems hit and how they were fixed. Newest first.
 
+## 2027-01-01 · M5 slice 3
+
+**A privilege check failed on rows it was meant to skip.** `has_sequence_privilege(c.oid, ...)` with `c.relkind = 'S'` in the same `WHERE` raised 42809 ("not a sequence") as the reader role: PostgreSQL does not promise to test the relkind first. Fix: the call sits in `CASE WHEN c.relkind = 'S' THEN ... ELSE false END`, which does fix the order.
+
 ## 2026-12-29 · M4 slice 9
 
 **The first nightly run lost its runner at the start of the judgements.** All 640 answers were done after 2 h 6 min; 14 s later the step got SIGTERM and GitHub reported "The runner has received a shutdown signal" and "lost communication with the server". Disk was not it (107 GB free), and a local check with freshly loaded models showed about 9 GB in use, so I first took it for a reclaimed runner. A second run, with a line of memory and disk every 10 minutes in the log, showed otherwise: the answer model's `llama-server` grew from 5.7 to 8.2 GB over the answers, and when the judge model loaded beside it, 13.8 GB of the 16 GB were in use and 2.2 GB available (no swap). The growth is llama-server's prompt cache, which keeps up to 8 GiB of earlier prompts per model by default (`--cache-ram`); reproduced locally at about 290 MB per 5k-token prompt. With `LLAMA_ARG_CACHE_RAM=0` the server stayed at 5.27 GB over the same prompts. The shared setup action now sets it, so the gate is covered too (a fresh gate run answers 25 cases before the judge loads). The second run got through that moment with 2.2 GB to spare; that the first ran out of memory there is inferred from it, not seen.

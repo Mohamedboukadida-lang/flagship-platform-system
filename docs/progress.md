@@ -11,7 +11,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Code complete (9 of 9 slices), started early; exit gate met in CI: a worse prompt fails the gate (slice 8), a failed trace is promoted in the end-to-end test (slice 6). A pull request is blocked only once the gate is a required check (owner setting); not deployed | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
-| M5 Text-to-SQL | 22 Feb to 7 Mar | Started early: 2 of 12 slices (envelope encryption, tables and demo database); KMS part not applied | Adversarial suite: zero writes, zero out-of-scope reads |
+| M5 Text-to-SQL | 22 Feb to 7 Mar | Started early: 3 of 12 slices (envelope encryption, tables and demo database, connecting a data source); KMS part not applied | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
 | M8 Hardening and launch | 12 Apr to 18 Apr | Not started | Quality targets from spec section 1 measured and published |
@@ -19,6 +19,20 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2027-01-01 · M5 slice 3 (connecting a data source)
+
+- `core/external_db.py`, the second module allowed to import asyncpg (import-linter exception with its reason): the address guard, one checked connection, and the pools. A host is resolved once; every answer must be global and not multicast after unwrapping IPv4-mapped, 6to4, Teredo and NAT64 forms, unless it lies in `LOTSE_DATASOURCE_ALLOWED_NETWORKS`. The connection goes to the checked address. Driver errors become `ConnectFailed` (`unreachable` or `login_failed`) or `QueryFailed` (a sqlstate), never the driver's text. Pools: 2 connections each, idle ones closed after 60 s, at most 64 per process (least recently used closed), no connection until one is acquired.
+- `modules/datasources`: `POST /v1/data-sources` (Idempotency-Key), `GET` list and one, `DELETE`, `GET /v1/data-sources/role-script`, all `datasources:manage`. Before storing: role attributes, memberships in the server-file and write-all built-in roles, the read-only default, a write probe (`CREATE TEMPORARY TABLE` in a rolled-back transaction), write privileges on every relation, sequence, schema and the database; then the schema is reflected from `information_schema` (at most 500 tables, 5,000 columns). A refusal is 422 `data_source_refused` with a `reason` (and `check` for `can_write`). The target is encrypted as one blob under `data_source_dsn`; no response carries the host, the user or the password, and the Idempotency-Key hash leaves the password out.
+- `core/audit.py`: audit rows in the transaction of the change (`datasource.connect`, `datasource.delete`), with the actor, the client address and the trace id. Problem responses can now carry fixed extra fields (`AppError.extra`). New error `not_configured` (503).
+- The API builds the keyring only when its key is set; without one it starts and connecting answers 503. The tests use a fixed test key.
+- Verified:
+  - `make check`: 638 passed (69 new: 51 for the address guard and the target format, 18 for the checks over a fake connection). `make test-int`: 419 passed, 7 skipped (29 new). `make console-check` (after `make console-types` for the new routes), `make audit` and gitleaks clean.
+  - Against a shop built by `lotse.shop` in `lotse_shop_ds_test`: the reader connects and sees the four views (no email column); a reader with an insert grant, a reader without the read-only default and the superuser are refused as `can_write`, each by its own check; a role that sees nothing is refused; a wrong password, an unknown database and a closed port give `login_failed`, `login_failed` and `unreachable`. 127.0.0.1 and `localhost` are refused without the setting; 169.254.169.254 is refused with it; a name resolving to 10.0.0.5 is refused. A member gets 403 on every route, another tenant 404. The passwords (right and wrong) appear in no response, header, log record (every logger at DEBUG), span or Redis value.
+  - Pools: one per source, pinned (the name is looked up once for several connections), never more than 2 connections under 5 concurrent holders, the least recently used closed past the limit, closed by `DELETE` and on shutdown.
+  - Mutation checks, each reverted and each caught: no NAT64 unwrap; one good answer enough; multicast allowed; no privilege check; no read-only default check; the password in the request hash; no pool discard on delete; connecting to the name instead of the checked address.
+- Not verified: TLS to a real server (the local Postgres has none; `require` is set up but untried), and a tenant database on another host.
+- Next: slice 4 (schema docs, the allowlist, re-reflection and verified examples).
 
 ### 2027-01-01 · M5 slice 2 (tables and the demo database)
 
