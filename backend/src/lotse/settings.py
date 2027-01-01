@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Logical model tiers (spec section 9). Application code names a tier, never a model.
@@ -224,3 +224,17 @@ class MigrationSettings(BaseSettings):
     )
 
     migrations_database_url: str
+
+
+class ShopSettings(MigrationSettings):
+    """The demo shop database (`python -m lotse.shop`): the admin URL and the password of its
+    reader roles. Letters, digits and underscores only, since it is written into SQL."""
+
+    shop_reader_password: SecretStr
+
+    @field_validator("shop_reader_password")
+    @classmethod
+    def _plain_password(cls, value: SecretStr) -> SecretStr:
+        if not re.fullmatch(r"[A-Za-z0-9_]{8,128}", value.get_secret_value()):
+            raise ValueError("use 8 to 128 letters, digits and underscores")
+        return value

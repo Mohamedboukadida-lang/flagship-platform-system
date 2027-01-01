@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup check fmt audit test test-int up down migrate seed run worker models \
+.PHONY: help setup check fmt audit test test-int up down migrate seed shop run worker models \
 	console-setup console-types console-check e2e
 
 help:  ## List targets
@@ -44,6 +44,9 @@ migrate:  ## Apply database migrations
 
 seed:  ## Create the two demo tenants and their members (idempotent)
 	uv run python -m lotse.seed
+
+shop:  ## Rebuild the synthetic shop database lotse_shop and its reader roles (wipes it)
+	uv run python -m lotse.shop
 
 run:  ## Run the API with reload on http://localhost:8000
 	uv run uvicorn lotse.main:create_app --factory --reload --port 8000 --log-config backend/logging.json
