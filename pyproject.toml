@@ -127,11 +127,13 @@ ignore_imports = ["lotse.core.crypto -> cryptography"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "only core.db talks to the database driver"
+name = "only core.db (the platform's database) and core.external_db (tenants' databases) talk to the database driver"
 type = "forbidden"
 source_modules = ["lotse"]
 forbidden_modules = ["asyncpg"]
-ignore_imports = ["lotse.core.db -> asyncpg"]
+# core.external_db reaches databases that tenants connect (M5): it checks their addresses,
+# pins the connection to the checked one and keeps driver errors out of everything else.
+ignore_imports = ["lotse.core.db -> asyncpg", "lotse.core.external_db -> asyncpg"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

@@ -7,7 +7,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    IPvAnyNetwork,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Logical model tiers (spec section 9). Application code names a tier, never a model.
@@ -156,6 +163,15 @@ class Settings(StorageSettings):
     crypto_local_key: SecretStr | None = None
     crypto_kms_key_id: str | None = None
     crypto_kms_region: str = "eu-central-1"
+
+    # Tenant databases (core/external_db.py, M5). An address that is not global (loopback,
+    # private, link-local, metadata, ...) is refused unless it is inside one of these
+    # networks, e.g. LOTSE_DATASOURCE_ALLOWED_NETWORKS='["127.0.0.1/32"]' for development.
+    datasource_allowed_networks: list[IPvAnyNetwork] = Field(default_factory=list)
+    # Connecting, and each statement while a source is checked.
+    datasource_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    # Connections per source and process; the generated reader role allows 5 in all.
+    datasource_pool_size: int = Field(default=2, ge=1, le=5)
 
     # Chat models (ADR 0009). Both are JSON in the environment, e.g.
     # LOTSE_LLM_PROVIDERS='{"ollama": {"base_url": "http://ollama:11434/v1"}}'.
