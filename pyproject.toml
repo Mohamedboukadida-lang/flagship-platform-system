@@ -10,6 +10,7 @@ dependencies = [
     "alembic>=1.14",
     "asyncpg>=0.30",
     "boto3>=1.40",
+    "cryptography>=50.0.2",
     "fastapi>=0.165.0,<1",
     "httpx>=0.28.1,<1",
     "numpy>=2.5",
@@ -29,7 +30,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "boto3-stubs[s3]>=1.40",
+    "boto3-stubs[kms,s3]>=1.40",
     "import-linter>=2.17",
     "mypy>=1.13",
     "onnx>=1.23.2,<1.24",
@@ -105,11 +106,24 @@ forbidden_modules = ["fastapi", "starlette"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "only core.storage talks to the object store"
+name = "only core.storage (the object store) and core.crypto (KMS) talk to AWS"
 type = "forbidden"
 source_modules = ["lotse"]
 forbidden_modules = ["boto3", "botocore"]
-ignore_imports = ["lotse.core.storage -> boto3", "lotse.core.storage -> botocore"]
+ignore_imports = [
+    "lotse.core.storage -> boto3",
+    "lotse.core.storage -> botocore",
+    "lotse.core.crypto -> boto3",
+    "lotse.core.crypto -> botocore",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "only core.crypto encrypts"
+type = "forbidden"
+source_modules = ["lotse"]
+forbidden_modules = ["cryptography"]
+ignore_imports = ["lotse.core.crypto -> cryptography"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

@@ -147,6 +147,16 @@ class Settings(StorageSettings):
     rerank_threads: int = Field(default=2, ge=1, le=16)
     rerank_max_tokens: int = Field(default=512, ge=64, le=512)
 
+    # Envelope encryption of tenant secrets (core/crypto.py, ADR 0020). `local` wraps the
+    # tenants' data keys with LOTSE_CRYPTO_LOCAL_KEY, 32 random bytes in base64
+    # (`python -m lotse.core.crypto new-local-key`): development, CI and tests. `kms` wraps
+    # them with the KMS key LOTSE_CRYPTO_KMS_KEY_ID through the workload's role. Neither key has
+    # a default; the keyring refuses to start without the one its provider needs.
+    crypto_provider: Literal["local", "kms"] = "local"
+    crypto_local_key: SecretStr | None = None
+    crypto_kms_key_id: str | None = None
+    crypto_kms_region: str = "eu-central-1"
+
     # Chat models (ADR 0009). Both are JSON in the environment, e.g.
     # LOTSE_LLM_PROVIDERS='{"ollama": {"base_url": "http://ollama:11434/v1"}}'.
     # Each tier lists its targets in order: the first, then fallbacks.
