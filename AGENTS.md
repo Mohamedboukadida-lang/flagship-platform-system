@@ -30,6 +30,7 @@ All run from the repository root and were verified on 2026-11-16, the two evalua
 | Migrations | `make migrate` |
 | Delete spans older than the retention period (the chart runs it daily) | `uv run python -m lotse.core.traces prune` |
 | Demo tenants and users | `make seed` |
+| A new local key for tenant secrets (set once as `LOTSE_CRYPTO_LOCAL_KEY`) | `uv run python -m lotse.core.crypto new-local-key` |
 | Run the API | `make run`, then `http://localhost:8000/docs` |
 | Run the job worker | `make worker` (SIGTERM or Ctrl+C lets running jobs finish) |
 | Smoke test, local | `API_URL=http://localhost:8000 AUTH_URL=http://localhost:8080/auth SMOKE_PASSWORD=demo_dev deploy/smoke.sh` |
@@ -60,6 +61,7 @@ Local demo users (password from `LOTSE_DEMO_PASSWORD` in `.env`): `alice` (admin
 - `make e2e` drops and recreates `lotse_e2e` on the same server, and binds the ports 5173, 8000, 11500 and 18080 (stop the Vite dev server and `make run` first).
 - `python -m lotse.evals.rag` drops and recreates `lotse_eval` on the same server, and refuses the app's own database name.
 - `docker compose down -v` deletes the local database.
+- Changing or losing `LOTSE_CRYPTO_LOCAL_KEY` makes every tenant secret stored under it unreadable. Set it once per environment (`uv run python -m lotse.core.crypto new-local-key`) and never commit it.
 - Migrations and the seed connect as the Postgres superuser, which bypasses row-level security. Never use that connection in a request path.
 - Role passwords are set once, when the Postgres volume is first created. Changing them in `.env` afterwards does nothing.
 - `make setup` copies `.env.example` only when `.env` is missing. After pulling a change that adds variables (the `LOTSE_S3_*` ones, for example), copy the new lines yourself or `make up` fails.
@@ -100,7 +102,9 @@ Code in the spec is a reference sketch. Check every library call against the pin
 
 In use: Python 3.12 with uv, FastAPI, Pydantic v2, SQLAlchemy 2 async on asyncpg, Alembic, PostgreSQL 16 (pgvector image), Redis 7, Keycloak 26, OpenTelemetry, Helm, Terraform with the AWS provider 6.
 
-Object store: S3 in AWS, RustFS locally and in CI (boto3, only in `core/storage.py`).
+Object store: S3 in AWS, RustFS locally and in CI (boto3, only in `core/storage.py`; the other boto3 user is `core/crypto.py`, for KMS).
+
+Tenant secrets: envelope encryption in `core/crypto.py` (ADR 0020), a data key per tenant in `tenant_keys`, wrapped by KMS in AWS and by `LOTSE_CRYPTO_LOCAL_KEY` elsewhere.
 
 Ollama serves every model tier (ADR 0009). On the demo it runs in the chart (`templates/ollama.yaml`, ADR 0015). It is not in `compose.yaml`: locally it runs by hand for evaluations (`evals/README.md`).
 

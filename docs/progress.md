@@ -11,7 +11,7 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 | M2 Gateway, RAG and chat | 14 Dec to 20 Dec, 4 Jan to 17 Jan 2027 | Code complete (10 of 10 slices), exit gate met in the build session; not deployed, no model endpoint for the demo yet | Golden set baseline and ablation table for four retrieval modes |
 | M3 Console v1 | 18 Jan to 31 Jan | Code complete (7 of 7 slices), started early; exit gate met in CI with a model stub and once by hand with real models; not deployed | End-to-end test: log in, upload, ask, click a citation |
 | M4 Quality gate and forensics | 1 Feb to 14 Feb | Code complete (9 of 9 slices), started early; exit gate met in CI: a worse prompt fails the gate (slice 8), a failed trace is promoted in the end-to-end test (slice 6). A pull request is blocked only once the gate is a required check (owner setting); not deployed | A worse prompt in a pull request is blocked; a failed trace becomes a test case |
-| M5 Text-to-SQL | 22 Feb to 7 Mar | Not started | Adversarial suite: zero writes, zero out-of-scope reads |
+| M5 Text-to-SQL | 22 Feb to 7 Mar | Started early: 1 of 12 slices (envelope encryption); KMS part not applied | Adversarial suite: zero writes, zero out-of-scope reads |
 | M6 Agents and approvals | 8 Mar to 28 Mar | Not started | Approval survives a worker restart; each side effect happens once in 10 of 10 trials |
 | M7 Cost and admin | 29 Mar to 11 Apr | Not started | Cost versus quality table against always-strong; a tenant cannot exceed its budget |
 | M8 Hardening and launch | 12 Apr to 18 Apr | Not started | Quality targets from spec section 1 measured and published |
@@ -19,6 +19,21 @@ What has landed on `main`. Newest entry first. One entry per working session: wh
 Buffers (catch-up only): 21 Dec to 3 Jan, 15 Feb to 21 Feb.
 
 ## Log
+
+### 2027-01-01 · M5 slice 1 (envelope encryption)
+
+- `core/crypto.py` (ADR 0020): a tenant's secrets are encrypted with AES-256-GCM under that tenant's data key. A ciphertext is a format byte, the key version, a 12-byte nonce and the AES-GCM output. The associated data binds the format, the tenant, the purpose (`data_source_dsn` for now) and the key version. Data keys are made on first use, cached unwrapped for 5 minutes (at most 1,024), and stored only wrapped.
+- Providers: `local` wraps under `LOTSE_CRYPTO_LOCAL_KEY`, bound to the tenant (`python -m lotse.core.crypto new-local-key` prints a key). `kms` calls `GenerateDataKey` and `Decrypt` with the encryption context `{tenant_id, purpose: data-key}`. Neither has a default key. Nothing calls the keyring yet (slice 3 does).
+- Migration 0012: `tenant_keys`, a tenant table under `tenant_isolation`. `lotse_app` may select and insert, never update or delete. Two first uses at once: one insert wins (`ON CONFLICT DO NOTHING`), the other uses the winner's key.
+- `cryptography` is a direct dependency; `boto3-stubs[kms]` for the types. Import contracts: only `core.crypto` imports `cryptography`, and `core.crypto` joins `core.storage` as a boto3 user.
+- Terraform (not applied): a KMS key in the storage module (rotation on, 30-day deletion window, `prevent_destroy`, the AWS default key policy) with an alias and an output. The node role's statement `TenantDataKeys` allows `kms:GenerateDataKey` and `kms:Decrypt` on that key only, with `purpose = data-key`, a `tenant_id`, and no other context keys. Runbook: the key's cost, and that it survives the demo's destroy.
+- Verified:
+  - `make check`: 537 passed (25 new), mypy, 8 import contracts kept. `make test-int`: 350 passed, 7 skipped (5 isolation tests for `tenant_keys`, 3 integration tests: first use and reuse across processes, two first uses forced to race with a barrier end with one row, another tenant's key can be neither stored nor read). `make audit` and gitleaks clean.
+  - Mutation checks, each reverted: without the tenant in the associated data, the cross-tenant unit test fails; without the tenant in the KMS encryption context, the Stubber test fails; without `ON CONFLICT`, the race test fails on the unique key; without the `tenant_id` condition, the Terraform test fails.
+  - Migration 0012 down to 0011 (table gone) and back to head on the local database.
+  - Terraform 1.17.2 with the AWS provider 6.75.0 (both checked against HashiCorp's SHA256SUMS): `fmt`, `validate` of both roots, `test` 6 of 6.
+- Not verified: the KMS calls against real KMS and the IAM conditions in AWS (nothing applied); the KMS prices in the runbook are from memory and marked so.
+- Next: slice 2 (tables `data_sources`, `sql_examples` and `audit_log`, and the `lotse_shop` demo database).
 
 ### 2026-12-30 · M4 slice 9 (nightly full suite)
 
