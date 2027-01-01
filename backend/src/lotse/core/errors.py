@@ -23,10 +23,18 @@ class AppError(Exception):
     title: ClassVar[str] = "Internal error"
     headers: ClassVar[dict[str, str] | None] = None
 
-    def __init__(self, detail: str = "", *, public_detail: str | None = None) -> None:
-        """`detail` is for logs; only `public_detail` (default: the title) reaches the client."""
+    def __init__(
+        self,
+        detail: str = "",
+        *,
+        public_detail: str | None = None,
+        extra: dict[str, str] | None = None,
+    ) -> None:
+        """`detail` is for logs; only `public_detail` (default: the title) and `extra` (fixed
+        machine-readable fields, such as a reason code) reach the client."""
         super().__init__(detail)
         self.public_detail = public_detail if public_detail is not None else self.title
+        self.extra = extra
 
 
 class BadRequest(AppError):
@@ -74,6 +82,10 @@ class StreamLost(AppError):
     status, code, title = 503, "stream_lost", "Stream lost"
 
 
+class NotConfigured(AppError):
+    status, code, title = 503, "not_configured", "Not configured"
+
+
 def problem_body(status: int, code: str, title: str, detail: str) -> dict[str, Any]:
     """A problem object: the body of an error response, and the data of a stream's error."""
     return {
@@ -87,7 +99,7 @@ def problem_body(status: int, code: str, title: str, detail: str) -> dict[str, A
 
 
 def problem_of(exc: AppError) -> dict[str, Any]:
-    return problem_body(exc.status, exc.code, exc.title, exc.public_detail)
+    return {**problem_body(exc.status, exc.code, exc.title, exc.public_detail), **(exc.extra or {})}
 
 
 def problem(
@@ -113,7 +125,14 @@ def install_error_handlers(app: FastAPI) -> None:
     async def app_error(request: Request, exc: AppError) -> JSONResponse:
         if exc.status >= 500:
             log.error("app_error code=%s detail=%s", exc.code, exc)
-        return problem(exc.status, exc.code, exc.title, exc.public_detail, headers=exc.headers)
+        return problem(
+            exc.status,
+            exc.code,
+            exc.title,
+            exc.public_detail,
+            headers=exc.headers,
+            extra=exc.extra,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
